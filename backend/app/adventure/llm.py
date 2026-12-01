@@ -1,139 +1,251 @@
-"""Optional Claude enrichment of a parsed adventure (heavy model, structured output, one call per chapter)."""
+"""Claude passes over an uploaded adventure (only when an Anthropic key is configured).
+
+1. structure(): the book in ~15-page windows → which lines are real chapter/section/room headings, plus NPCs
+   (wants, secret, voice), encounters (monsters, tactics), secrets, items and hooks. Headings feed back into the
+   layout outline builder, so bodies, read-aloud boxes and page links still come from the book's own text.
+2. look_at_maps(): every map candidate image → is it really a map, what is it called, which labelled areas are on
+   it and where (as percentages of the image) — those become map pins.
+"""
 from __future__ import annotations
 
+import asyncio
+import base64
+import io
 import json
+import logging
+import re
+from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .ingest import Line, Node
+from .ingest import Line, Node, heading_key
 
 if TYPE_CHECKING:
     from ..core import Copilot
 
-SCHEMA = {
-    "type": "object",
-    "additionalProperties": False,
-    "properties": {
-        "npcs": {"type": "array", "items": {"type": "object", "additionalProperties": False, "properties": {
-            "name": {"type": "string"}, "page": {"type": "integer"}, "description": {"type": "string"},
-            "wants": {"type": "string"}, "secret": {"type": "string"}, "voice": {"type": "string"},
-            "location": {"type": "string"}}, "required": ["name", "page", "description", "wants", "secret", "voice", "location"]}},
-        "encounters": {"type": "array", "items": {"type": "object", "additionalProperties": False, "properties": {
-            "location": {"type": "string"}, "page": {"type": "integer"}, "tactics": {"type": "string"},
-            "monsters": {"type": "array", "items": {"type": "object", "additionalProperties": False, "properties": {
-                "name": {"type": "string"}, "count": {"type": "integer"}}, "required": ["name", "count"]}}},
-            "required": ["location", "page", "tactics", "monsters"]}},
-        "secrets": {"type": "array", "items": {"type": "object", "additionalProperties": False, "properties": {
-            "text": {"type": "string"}, "page": {"type": "integer"}, "location": {"type": "string"}},
-            "required": ["text", "page", "location"]}},
-        "items": {"type": "array", "items": {"type": "object", "additionalProperties": False, "properties": {
-            "name": {"type": "string"}, "page": {"type": "integer"}, "location": {"type": "string"},
-            "description": {"type": "string"}}, "required": ["name", "page", "location", "description"]}},
-        "hooks": {"type": "array", "items": {"type": "object", "additionalProperties": False, "properties": {
-            "title": {"type": "string"}, "page": {"type": "integer"}, "text": {"type": "string"}},
-            "required": ["title", "page", "text"]}},
-    },
-    "required": ["npcs", "encounters", "secrets", "items", "hooks"],
-}
-
-SYSTEM = """You turn a chapter of a tabletop RPG adventure into structured prep notes for the Dungeon Master.
-Extract only what the text states; never invent. Page numbers come from the [page N] markers.
-- npcs: named characters (not generic monsters). wants/secret/voice: from the text, or "" if not stated.
-- encounters: places where a fight is likely, with the monsters and counts named, and tactics if given.
-- secrets: hidden doors, hidden truths, things the players don't know yet.
-- items: notable treasure and magic items.
-- hooks: reasons for the party to get involved.
-Use the location names exactly as the headings in the text."""
+log = logging.getLogger(__name__)
+WINDOW_PAGES = 15
+PARALLEL = 3
 
 
-def chapter_text(lines: list[Line], first: int, last: int) -> str:
+def _obj(props: dict, required: list[str] | None = None) -> dict:
+    return {"type": "object", "additionalProperties": False, "properties": props, "required": required or list(props)}
+
+
+S, I = {"type": "string"}, {"type": "integer"}
+STRUCTURE_SCHEMA = _obj({
+    "headings": {"type": "array", "items": _obj({"page": I, "text": S, "level": I, "kind": {"type": "string", "enum": ["chapter", "section", "room"]}})},
+    "npcs": {"type": "array", "items": _obj({"name": S, "page": I, "description": S, "wants": S, "secret": S, "voice": S, "location": S})},
+    "encounters": {"type": "array", "items": _obj({"location": S, "page": I, "tactics": S,
+                                                   "monsters": {"type": "array", "items": _obj({"name": S, "count": I})}})},
+    "secrets": {"type": "array", "items": _obj({"text": S, "page": I, "location": S})},
+    "items": {"type": "array", "items": _obj({"name": S, "page": I, "location": S, "description": S})},
+    "hooks": {"type": "array", "items": _obj({"title": S, "page": I, "text": S})},
+})
+
+STRUCTURE_SYSTEM = """You turn pages of a tabletop RPG adventure into a Dungeon Master's prep outline.
+The text was extracted from a PDF. "[page N]" marks page starts. Lines starting "## " were set in a larger or bold
+font (heading candidates, but also pull-quotes and labels). Lines starting "> " were in a shaded box (usually
+read-aloud text or a sidebar).
+
+headings: every real chapter, section and keyed location heading on these pages, in order. Copy "text" EXACTLY as
+the line appears (without the "## "). level: 1 chapter/part, 2 section, 3 sub-section or keyed area. kind "room"
+only for keyed locations ("1. Flooded Nave", "A3. Crypt", "Area 12"); otherwise "chapter" or "section".
+Leave out running headers, page numbers, table headers, stat block lines and captions.
+
+npcs: named characters (not generic monsters). wants/secret/voice only if the text says so, else "".
+encounters: places where a fight is likely, with the monsters and counts named, and any tactics given.
+secrets, items (notable treasure and magic items), hooks (reasons for the party to get involved).
+Use the location headings' text for "location". Extract only what the text states; never invent."""
+
+MAP_SCHEMA = _obj({
+    "is_map": {"type": "boolean"},
+    "title": S,
+    "kind": {"type": "string", "enum": ["dungeon", "building", "cave", "town", "region", "world", "battle", "other"]},
+    "areas": {"type": "array", "items": _obj({"label": S, "name": S, "x": {"type": "number"}, "y": {"type": "number"}})},
+})
+MAP_SYSTEM = """You look at one image cut from a tabletop RPG adventure PDF.
+Decide whether it is a map (dungeon, building, cave, town, region, battle map) rather than an illustration or a
+handout. If it is a map: give it a short title (use the printed title if visible), its kind, and list every
+labelled or numbered area you can read: label (e.g. "1", "A3"), name if printed (else ""), and the position of the
+label as x and y percentages of the image width and height (0 = left/top, 100 = right/bottom).
+If it is not a map, set is_map false and leave areas empty."""
+
+
+def _window_text(lines: list[Line], first: int, last: int, body_size: float) -> str:
     out, page = [], None
     for ln in lines:
-        if first <= ln.page <= last:
-            if ln.page != page:
-                out.append(f"\n[page {ln.page}]")
-                page = ln.page
-            out.append(ln.text)
+        if not first <= ln.page <= last:
+            continue
+        if ln.page != page:
+            out.append(f"[page {ln.page}]")
+            page = ln.page
+        prefix = "> " if ln.boxed else "## " if (ln.size >= body_size + 1.5 or (ln.bold and len(ln.text) < 70)) else ""
+        out.append(prefix + ln.text)
     return "\n".join(out)
 
 
-async def enrich(cp: "Copilot", lines: list[Line], nodes: list[Node], progress, client=None) -> int:
+def _client(client):
+    if client is not None:
+        return client
     import anthropic
 
     from ..config import env
-    client = client or anthropic.AsyncAnthropic(api_key=env.anthropic_api_key, timeout=300, max_retries=2)
+    return anthropic.AsyncAnthropic(api_key=env.anthropic_api_key, timeout=600, max_retries=2)
+
+
+async def structure(cp: "Copilot", lines: list[Line], pages: int, progress, client=None) -> dict:
+    """Returns {"headings": {(page, norm): level}, "kinds": {(page, norm): kind}, "extras": [window results]}."""
+    from collections import Counter
+    client = _client(client)
     model = cp.settings()["llm_heavy_model"]
-    chapters = [(i, n) for i, n in enumerate(nodes) if n.kind == "chapter"]
-    added = 0
-    for k, (ci, ch) in enumerate(chapters):
-        last = max([n.page_end for n in nodes if _under(nodes, nodes.index(n), ci)] + [ch.page_end])
-        text = chapter_text(lines, ch.page_start, last)
-        if len(text) < 200:
-            continue
-        progress(0.75 + 0.2 * k / max(1, len(chapters)), f"Reading “{ch.title}” with Claude")
-        async with client.messages.stream(
-                model=model, max_tokens=16000, system=SYSTEM,
-                messages=[{"role": "user", "content": f"<chapter title=\"{ch.title}\">\n{text}\n</chapter>"}],
-                output_config={"effort": "medium", "format": {"type": "json_schema", "schema": SCHEMA}}) as stream:
-            msg = await stream.get_final_message()
-        cp.record_llm_usage(model, msg.usage, "adventure")
+    body = Counter(round(ln.size) for ln in lines if len(ln.text) > 30).most_common(1)
+    body_size = body[0][0] if body else 10
+    windows = [(a, min(pages, a + WINDOW_PAGES - 1)) for a in range(1, pages + 1, WINDOW_PAGES)]
+    sem = asyncio.Semaphore(PARALLEL)
+    done = [0]
+
+    async def one(first: int, last: int) -> dict | None:
+        text = _window_text(lines, first, last, body_size)
+        if len(text) < 150:
+            return None
+        async with sem:
+            async with client.messages.stream(
+                    model=model, max_tokens=32000, system=STRUCTURE_SYSTEM,
+                    messages=[{"role": "user", "content": f"<pages first=\"{first}\" last=\"{last}\">\n{text}\n</pages>"}],
+                    output_config={"effort": "medium", "format": {"type": "json_schema", "schema": STRUCTURE_SCHEMA}}) as stream:
+                msg = await stream.get_final_message()
+        cp.record_llm_usage(model, msg.usage, "adventure structure")
+        done[0] += 1
+        progress(0.6 + 0.2 * done[0] / len(windows), f"Claude read pages {first}–{last}")
+        if msg.stop_reason in ("refusal", "max_tokens"):
+            log.warning("structure window %s-%s stopped: %s", first, last, msg.stop_reason)
+            if msg.stop_reason == "refusal":
+                return None
+        try:
+            return json.loads(next(b.text for b in msg.content if b.type == "text"))
+        except (StopIteration, json.JSONDecodeError) as e:
+            log.warning("structure window %s-%s unreadable: %s", first, last, e)
+            return None
+
+    results = [r for r in await asyncio.gather(*(one(a, b) for a, b in windows)) if r]
+    headings, kinds = {}, {}
+    for r in results:
+        for h in r.get("headings", []):
+            k = heading_key(h["page"], h["text"])
+            headings[k] = max(1, min(4, int(h.get("level", 2))))
+            kinds[k] = h.get("kind", "section")
+    return {"headings": headings, "kinds": kinds, "extras": results}
+
+
+def apply_kinds(nodes: list[Node], kinds: dict) -> None:
+    for n in nodes:
+        k = kinds.get(heading_key(n.page_start, n.title))
+        if k and n.kind in ("chapter", "section", "room"):
+            n.kind = k
+
+
+async def look_at_maps(cp: "Copilot", maps: list[dict], image_dir: Path, progress, client=None) -> None:
+    """Adds is_map/title/areas to each map candidate in place."""
+    from PIL import Image
+    client = _client(client)
+    model = cp.settings()["llm_heavy_model"]
+    sem = asyncio.Semaphore(PARALLEL)
+
+    async def one(m: dict) -> None:
+        try:
+            im = Image.open(image_dir / m["file"]).convert("RGB")
+            im.thumbnail((1568, 1568))
+            buf = io.BytesIO()
+            im.save(buf, "JPEG", quality=85)
+            data = base64.b64encode(buf.getvalue()).decode()
+        except Exception as e:
+            log.warning("map image unreadable: %s", e)
+            return
+        caption = f' The page caption near it reads: "{m["caption"]}".' if m.get("caption") else ""
+        async with sem:
+            msg = await client.messages.create(
+                model=model, max_tokens=4000, system=MAP_SYSTEM,
+                messages=[{"role": "user", "content": [
+                    {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": data}},
+                    {"type": "text", "text": f"Image from page {m['page']}.{caption}"}]}],
+                output_config={"effort": "low", "format": {"type": "json_schema", "schema": MAP_SCHEMA}})
+        cp.record_llm_usage(model, msg.usage, "adventure maps")
         if msg.stop_reason == "refusal":
-            continue
-        data = json.loads(next(b.text for b in msg.content if b.type == "text"))
-        added += merge(nodes, ci, data)
-    return added
+            return
+        try:
+            r = json.loads(next(b.text for b in msg.content if b.type == "text"))
+        except (StopIteration, json.JSONDecodeError):
+            return
+        m["checked"] = True
+        m["is_map"] = bool(r.get("is_map"))
+        if r.get("title") and not m.get("caption"):
+            m["caption"] = r["title"]
+        m["map_kind"] = r.get("kind", "other")
+        m["areas"] = [a for a in r.get("areas", []) if 0 <= a.get("x", -1) <= 100 and 0 <= a.get("y", -1) <= 100]
+
+    progress(0.82, f"Claude is checking {len(maps)} map(s)")
+    await asyncio.gather(*(one(m) for m in maps))
 
 
-def _under(nodes: list[Node], i: int, ancestor: int) -> bool:
-    p = nodes[i].parent
-    while p is not None:
-        if p == ancestor:
-            return True
-        p = nodes[p].parent
-    return False
+# ---------------------------------------------------------------------------
+# Merging Claude's NPCs / encounters / secrets / items / hooks into the outline
+# ---------------------------------------------------------------------------
+def _norm(t: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", (t or "").lower()).strip()
 
 
-def _find_location(nodes: list[Node], name: str, chapter: int) -> int:
-    low = (name or "").lower()
+def _find_location(nodes: list[Node], name: str, page: int) -> int | None:
+    low = _norm(name)
+    if low:
+        for i, n in enumerate(nodes):
+            if n.kind in ("room", "section", "chapter") and (low == _norm(n.title) or low in _norm(n.title)
+                                                               or _norm(n.title).split(" ", 1)[-1] == low):
+                return i
+    # fall back to the place whose pages contain it
+    best = None
     for i, n in enumerate(nodes):
-        if n.kind in ("room", "section") and low and (low in n.title.lower() or n.title.lower().split(". ", 1)[-1] in low):
-            return i
-    return chapter
+        if n.kind in ("room", "section", "chapter") and n.page_start <= page:
+            best = i
+    return best
 
 
-def merge(nodes: list[Node], chapter: int, data: dict) -> int:
+def merge(nodes: list[Node], data: dict) -> int:
     added = 0
-    have = {(n.kind, n.title.lower()) for n in nodes}
     for npc in data.get("npcs", []):
-        if ("npc", npc["name"].lower()) in have:
-            n = next(x for x in nodes if x.kind == "npc" and x.title.lower() == npc["name"].lower())
-            n.data.update({k: v for k, v in npc.items() if k in ("wants", "secret", "voice") and v})
+        existing = next((x for x in nodes if x.kind == "npc" and _norm(x.title) == _norm(npc["name"])), None)
+        extra = {k: v for k, v in npc.items() if k in ("wants", "secret", "voice") and v}
+        if existing:
+            existing.data.update(extra)
             continue
-        nodes.append(Node("npc", npc["name"], npc["description"], npc["page"], npc["page"],
-                          _find_location(nodes, npc.get("location", ""), chapter),
-                          {k: v for k, v in npc.items() if k in ("wants", "secret", "voice", "description") and v} | {"source": "llm"}))
+        nodes.append(Node("npc", npc["name"], npc.get("description", ""), npc["page"], npc["page"],
+                          _find_location(nodes, npc.get("location", ""), npc["page"]), extra | {"source": "llm"}))
         added += 1
     for e in data.get("encounters", []):
-        i = _find_location(nodes, e["location"], chapter)
+        i = _find_location(nodes, e["location"], e["page"])
+        if i is None:
+            continue
         n = nodes[i]
         n.data["encounter"] = True
         if e.get("tactics"):
             n.data["tactics"] = e["tactics"]
-        known = {m["name"].lower() for m in n.data.get("monsters", [])}
+        known = {_norm(m["name"]) for m in n.data.get("monsters", [])}
         for m in e.get("monsters", []):
-            if m["name"].lower() not in known:
-                n.data.setdefault("monsters", []).append({"name": m["name"], "count": m.get("count", 1), "source": "llm", "ref": m["name"]})
+            if _norm(m["name"]) not in known:
+                n.data.setdefault("monsters", []).append({"name": m["name"], "count": max(1, m.get("count", 1)),
+                                                          "source": "llm", "ref": m["name"]})
     for sct in data.get("secrets", []):
-        if not any(n.kind == "secret" and sct["text"][:40] in n.body for n in nodes):
+        if not any(n.kind == "secret" and _norm(sct["text"])[:40] in _norm(n.body) for n in nodes):
             nodes.append(Node("secret", "Secret", sct["text"], sct["page"], sct["page"],
-                              _find_location(nodes, sct.get("location", ""), chapter), {"source": "llm"}))
+                              _find_location(nodes, sct.get("location", ""), sct["page"]), {"source": "llm"}))
             added += 1
     for it in data.get("items", []):
-        if ("item", it["name"].lower()) not in have:
+        if not any(n.kind in ("item", "treasure") and _norm(it["name"]) in _norm(n.title + " " + n.body) for n in nodes):
             nodes.append(Node("item", it["name"], it.get("description", ""), it["page"], it["page"],
-                              _find_location(nodes, it.get("location", ""), chapter), {"source": "llm"}))
+                              _find_location(nodes, it.get("location", ""), it["page"]), {"source": "llm"}))
             added += 1
     for h in data.get("hooks", []):
-        if not any(n.kind == "hook" and n.title.lower() == h["title"].lower() for n in nodes):
-            nodes.append(Node("hook", h["title"], h["text"], h["page"], h["page"], chapter, {"source": "llm"}))
+        if not any(n.kind == "hook" and _norm(n.title) == _norm(h["title"]) for n in nodes):
+            nodes.append(Node("hook", h["title"], h["text"], h["page"], h["page"],
+                              _find_location(nodes, "", h["page"]), {"source": "llm"}))
             added += 1
     return added

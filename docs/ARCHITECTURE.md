@@ -141,8 +141,6 @@ Order of evidence for each final line:
 4. Otherwise **Unknown**; the DM can relabel, which adds a voice sample.
 
 Measured on real read speech (LibriSpeech, 8 speakers, one 8 s enrolment each, threshold 0.45): 93% identified / 7% unknown / **0% wrong** on 3 s clips; 81% / 19% / 0% on 1.5 s clips. (The earlier resemblyzer model managed 72–86% on 5 speakers.) A noisy table with crosstalk will do worse; the listener relies on *what* was said first and *who* said it second.
-**0% wrong** on 2 s clips; 86% / 14% / 0% on 4 s clips. A noisy table with crosstalk will do worse; Phase 2's listener
-relies on *what* was said first and *who* said it second.
 
 ## Decisions and defaults (flag any you disagree with)
 

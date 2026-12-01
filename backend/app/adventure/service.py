@@ -48,6 +48,20 @@ class Adventures:
         self.tasks[aid] = asyncio.create_task(self.ingest(aid))
         return aid
 
+    def reprocess(self, aid: int) -> None:
+        """Re-read an uploaded adventure with the current reader (keeps the PDF; replaces the outline)."""
+        if aid in self.tasks and not self.tasks[aid].done():
+            raise ValueError("Already being read")
+        if not (adv_dir(aid) / "source.pdf").exists():
+            raise ValueError("The original PDF is missing; upload it again")
+        with session_scope() as s:
+            for row in s.scalars(select(AdventureNode).where(AdventureNode.adventure_id == aid)):
+                s.delete(row)
+        shutil.rmtree(adv_dir(aid) / "images", ignore_errors=True)
+        shutil.rmtree(adv_dir(aid) / "pages", ignore_errors=True)
+        self._update(aid, status="queued", progress=0.0, message="Re-reading", used_llm=False)
+        self.tasks[aid] = asyncio.create_task(self.ingest(aid))
+
     def _update(self, aid: int, **kw) -> None:
         with session_scope() as s:
             a = s.get(Adventure, aid)
@@ -72,17 +86,26 @@ class Adventures:
             lines, maps, pages = await asyncio.to_thread(extract_pages, d / "source.pdf", d / "images", progress)
             if not lines:
                 raise ValueError("No text found: this PDF may be scanned images only (OCR support is not built yet)")
-            nodes = await asyncio.to_thread(build_outline, lines, maps, version, progress)
-            used_llm = False
+            self._update(aid, pages=pages)
+            used_llm, found = False, None
             if env.anthropic_api_key:
-                self._update(aid, status="enriching", pages=pages)
+                self._update(aid, status="enriching")
+                from . import llm
                 try:
-                    from .llm import enrich
-                    await enrich(self.cp, lines, nodes, progress)
+                    if maps:
+                        await llm.look_at_maps(self.cp, maps, d / "images", progress)
+                        maps = [m for m in maps if m.get("is_map", True)]       # drop illustrations Claude rejected
+                    found = await llm.structure(self.cp, lines, pages, progress)
                     used_llm = True
                 except Exception as e:  # keep the layout outline if Claude is unavailable
-                    log.warning("adventure enrichment failed: %s", e)
-                    progress(0.95, f"Claude pass skipped ({type(e).__name__}); layout outline kept")
+                    log.warning("adventure Claude pass failed: %s", e)
+                    progress(0.85, f"Claude pass failed ({type(e).__name__}); using the layout outline")
+            nodes = await asyncio.to_thread(build_outline, lines, maps, version, progress,
+                                            found["headings"] if found and found["headings"] else None)
+            if found:
+                llm.apply_kinds(nodes, found["kinds"])
+                for r in found["extras"]:
+                    llm.merge(nodes, r)
             self._save(aid, nodes)
             title = next((n.title for n in nodes if n.kind == "chapter" and n.page_start == 1), None)
             self._update(aid, status="ready", progress=1.0, pages=pages, used_llm=used_llm,

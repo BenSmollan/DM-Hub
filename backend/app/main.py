@@ -204,6 +204,14 @@ def create_app(db_url: str | None = None, *, phone: bool | None = None) -> FastA
             raise HTTPException(404, "Not found")
         return FileResponse(f)
 
+    @app.post("/api/adventures/{aid}/reprocess")
+    async def reprocess_adventure(aid: int):
+        try:
+            cp.adventures.reprocess(aid)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"ok": True}
+
     @app.delete("/api/adventures/{aid}")
     async def delete_adventure(aid: int):
         cp.adventures.delete(aid)

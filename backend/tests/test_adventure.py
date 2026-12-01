@@ -94,27 +94,51 @@ def test_not_a_pdf(client):
     assert r.status_code == 400
 
 
-async def test_claude_enrichment_merge(client):
-    """The Claude pass adds what layout can't see; tested with a fake client (no network)."""
-    from pathlib import Path
+def test_realistic_layout_two_columns_backgrounds_and_maps(tmp_path):
+    """Two columns, parchment background on every page, running headers, a cover illustration, a map nested in a
+    Form XObject, a map in two tiles and a vector map."""
+    from make_real_adventure_pdf import build as build_real
 
     from app.adventure.ingest import build_outline, extract_pages
-    from app.adventure.llm import enrich
-    import tempfile
-    d = Path(tempfile.mkdtemp())
-    (d / "a.pdf").write_bytes(build())
-    lines, maps, _ = extract_pages(d / "a.pdf", d / "img", lambda *a: None)
+    (tmp_path / "a.pdf").write_bytes(build_real())
+    lines, maps, n = extract_pages(tmp_path / "a.pdf", tmp_path / "img", lambda *a: None)
+    assert n == 7
+    assert [(m["page"], m["kind"]) for m in maps] == [(4, "image"), (5, "image"), (6, "vector")]   # no backgrounds/cover
+    assert maps[0]["caption"] == "Map 2.1: The Drowned Chapel" and (tmp_path / "img" / maps[1]["file"]).exists()
+    assert not any("THE DROWNED BELL" == ln.text for ln in lines)                        # running header removed
+    p2 = [ln.text for ln in lines if ln.page == 2]
+    bg = p2.index("Background")
+    assert p2[bg + 1].startswith("A century ago")                                         # column order kept
     nodes = build_outline(lines, maps, "2014", lambda *a: None)
-    reply = {"npcs": [{"name": "Vespera Thorne", "page": 3, "description": "Tidecaller priestess", "wants": "to wake the drowned god",
-                       "secret": "she is Old Mag's daughter", "voice": "whispers", "location": "Bell Tower"},
-                      {"name": "Brother Kell", "page": 3, "description": "a missing monk", "wants": "", "secret": "", "voice": "",
-                       "location": "Crypt"}],
-             "encounters": [{"location": "Bell Tower", "page": 3, "tactics": "Vespera flees into the sea at half HP",
-                             "monsters": [{"name": "Vespera Thorne", "count": 1}]}],
-             "secrets": [], "items": [{"name": "Silver Chalice", "page": 3, "location": "Crypt", "description": "25 gp"}],
-             "hooks": [{"title": "Lost Bell", "page": 2, "text": "dup"}]}
+    t = {(x.kind, x.title) for x in nodes}
+    assert ("chapter", "The Drowned Bell") in t and ("section", "Background") in t and ("room", "2. Crypt") in t
+    assert ("statblock", "Drowned Acolyte") in t and ("map", "Map 2.2: The Reef Caves") in t
+    assert ("npc", "Captain Ilsa Varn") in t
+
+
+def test_full_ingest_with_claude(client, monkeypatch, tmp_path):
+    """The whole job with a fake Claude: map check (one rejected as art), structure (a heading the layout
+    missed is promoted), extras merged. No network."""
+    import json
+    import time
+
+    from make_real_adventure_pdf import build as build_real
+
+    from app.adventure import llm
+    from app.config import env
+    calls = {"maps": 0, "structure": 0}
+
+    class Msg:
+        def __init__(self, data):
+            self.content = [SimpleNamespace(type="text", text=json.dumps(data))]
+            self.stop_reason = "end_turn"
+            self.usage = SimpleNamespace(input_tokens=3000, output_tokens=300, cache_read_input_tokens=0,
+                                         cache_creation_input_tokens=0)
 
     class Stream:
+        def __init__(self, kw):
+            self.kw = kw
+
         async def __aenter__(self):
             return self
 
@@ -122,20 +146,66 @@ async def test_claude_enrichment_merge(client):
             return False
 
         async def get_final_message(self):
-            import json
-            return SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text=json.dumps(reply))],
-                                   usage=SimpleNamespace(input_tokens=5000, output_tokens=400, cache_read_input_tokens=0,
-                                                         cache_creation_input_tokens=0))
+            calls["structure"] += 1
+            text = self.kw["messages"][0]["content"]
+            assert "## Chapter 2: The Drowned Chapel" in text and "> Cold seawater" in text   # layout hints
+            return Msg({"headings": [{"page": 2, "text": "Chapter 1: Saltmere", "level": 1, "kind": "chapter"},
+                                     {"page": 2, "text": "Background", "level": 2, "kind": "section"},
+                                     {"page": 2, "text": "Adventure Hooks", "level": 2, "kind": "section"},
+                                     {"page": 2, "text": "The Harbourmaster", "level": 2, "kind": "section"},
+                                     {"page": 3, "text": "Chapter 2: The Drowned Chapel", "level": 1, "kind": "chapter"},
+                                     {"page": 3, "text": "1. Flooded Nave", "level": 3, "kind": "room"},
+                                     {"page": 3, "text": "2. Crypt", "level": 3, "kind": "room"},
+                                     {"page": 3, "text": "3. Bell Tower", "level": 3, "kind": "room"},
+                                     {"page": 7, "text": "Appendix A: Creatures", "level": 1, "kind": "chapter"}],
+                        "npcs": [{"name": "Vespera Thorne", "page": 3, "description": "Tidecaller priestess",
+                                  "wants": "to wake the drowned god", "secret": "she is Old Mag's daughter",
+                                  "voice": "whispers", "location": "3. Bell Tower"}],
+                        "encounters": [{"location": "3. Bell Tower", "page": 3, "tactics": "flees into the sea at half HP",
+                                        "monsters": [{"name": "Vespera Thorne", "count": 1}]}],
+                        "secrets": [], "items": [{"name": "Cracked Bell", "page": 3, "location": "3. Bell Tower",
+                                                  "description": "rings the god awake"}],
+                        "hooks": [{"title": "Lost Bell", "page": 2, "text": "dup"}]})
 
-    calls = []
-    fake = SimpleNamespace(messages=SimpleNamespace(stream=lambda **kw: calls.append(kw) or Stream()))
-    added = await enrich(client.app_state.cp, lines, nodes, lambda *a: None, client=fake)
-    assert calls and calls[0]["output_config"]["format"]["type"] == "json_schema"
-    assert any("[page 3]" in c["messages"][0]["content"] for c in calls)
-    vespera = next(n for n in nodes if n.kind == "npc" and n.title == "Vespera Thorne")
-    assert vespera.data["secret"] == "she is Old Mag's daughter"                  # merged into the layout NPC
-    assert any(n.kind == "npc" and n.title == "Brother Kell" for n in nodes)       # new NPC from Claude
-    tower = next(n for n in nodes if n.title == "3. Bell Tower")
-    assert tower.data["encounter"] and "flees" in tower.data["tactics"]
-    assert sum(1 for n in nodes if n.kind == "hook" and n.title == "Lost Bell") == 1   # no duplicate hooks
-    assert added >= 2
+    async def create(**kw):
+        calls["maps"] += 1
+        page = int(kw["messages"][0]["content"][1]["text"].split("page ")[1].split(".")[0])
+        if page == 5:
+            return Msg({"is_map": False, "title": "", "kind": "other", "areas": []})
+        return Msg({"is_map": True, "title": "x", "kind": "dungeon",
+                    "areas": [{"label": "1", "name": "Flooded Nave", "x": 20, "y": 30}, {"label": "9", "name": "", "x": 140, "y": 3}]})
+
+    fake = SimpleNamespace(messages=SimpleNamespace(stream=lambda **kw: Stream(kw), create=create))
+    monkeypatch.setattr(llm, "_client", lambda c=None: fake)
+    monkeypatch.setattr(env, "anthropic_api_key", "test-key")
+    r = client.post("/api/adventures", content=build_real(), headers={"x-filename": "drowned_bell.pdf"})
+    aid = r.json()["id"]
+    for _ in range(300):
+        a = next(a for a in client.get("/api/adventures").json() if a["id"] == aid)
+        if a["status"] in ("ready", "error"):
+            break
+        time.sleep(0.1)
+    assert a["status"] == "ready" and a["used_llm"], a["message"]
+    assert calls == {"maps": 3, "structure": 1}
+    nodes = client.get(f"/api/adventures/{aid}").json()["nodes"]
+    maps = [n for n in nodes if n["kind"] == "map"]
+    assert [m["title"] for m in maps] == ["Map 2.1: The Drowned Chapel", "Map 3.1: The Bell Tower Levels"]  # p5 rejected
+    assert maps[0]["data"]["areas"] == [{"label": "1", "name": "Flooded Nave", "x": 20, "y": 30}]        # out-of-range dropped
+    tower = next(n for n in nodes if n["title"] == "3. Bell Tower")
+    assert tower["data"]["encounter"] and "flees" in tower["data"]["tactics"]
+    vespera = next(n for n in nodes if n["kind"] == "npc" and n["title"] == "Vespera Thorne")
+    assert vespera["data"]["secret"] == "she is Old Mag's daughter"
+    assert any(n["kind"] == "item" and n["title"] == "Cracked Bell" for n in nodes)
+    assert sum(1 for n in nodes if n["kind"] == "hook" and n["title"] == "Lost Bell") == 1
+
+
+def test_reprocess(client, adventure):
+    import time
+    before = len(client.get(f"/api/adventures/{adventure}").json()["nodes"])
+    assert client.post(f"/api/adventures/{adventure}/reprocess").json()["ok"]
+    for _ in range(200):
+        a = next(a for a in client.get("/api/adventures").json() if a["id"] == adventure)
+        if a["status"] == "ready":
+            break
+        time.sleep(0.1)
+    assert a["status"] == "ready" and len(client.get(f"/api/adventures/{adventure}").json()["nodes"]) == before

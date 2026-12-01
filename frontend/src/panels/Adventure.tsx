@@ -94,6 +94,11 @@ export default function AdventurePanel() {
         )}
         {current?.status === 'error' && <span className="pill err" title={current.message}>failed: {current.message}</span>}
         {current?.status === 'ready' && <span className="muted small">{current.pages} pages · {current.message}{current.used_llm ? ' · read with Claude' : ' · layout only'}</span>}
+        {current && ['ready', 'error'].includes(current.status) && <>
+          <button className="btn ghost small" title="Read the PDF again with the latest reader (your corrections to this adventure are discarded)"
+                  onClick={async () => { if (confirm('Re-read this adventure? Corrections you made to its entries will be lost.')) { await api.post(`/api/adventures/${current.id}/reprocess`); loadList(); } }}>Re-read</button>
+          <button className="btn ghost small" onClick={async () => { if (confirm(`Delete “${current.title}” and its files from this laptop?`)) { await api.del(`/api/adventures/${current.id}`); setAid(null); setNodes([]); loadList(); } }}>Delete</button>
+        </>}
         <span className="spacer" />
         <label className="btn ghost">Upload adventure PDF<input type="file" accept="application/pdf,.pdf" hidden
           onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} /></label>
@@ -195,7 +200,16 @@ function NodeView({ n, nodes, aid, onOpen, onPage }: { n: AdvNode; nodes: AdvNod
       )}
       {n.data?.tactics && <p className="tactics"><b>Tactics.</b> {n.data.tactics}</p>}
       {n.kind === 'npc' && ['wants', 'secret', 'voice'].filter((k) => n.data?.[k]).map((k) => <p key={k}><b>{k}:</b> {n.data[k]}</p>)}
-      {n.kind === 'map' && n.data?.file && <img className="map-img" src={`/api/adventures/${aid}/images/${n.data.file}`} alt="map" />}
+      {n.kind === 'map' && n.data?.file && <>
+        <div className="row small">
+          {n.data.checked ? <span className="pill ok">confirmed by Claude{n.data.map_kind ? ` · ${n.data.map_kind}` : ''}</span>
+            : n.data.likely ? <span className="pill">captioned as a map</span>
+            : <span className="pill warn" title="Found by layout only. Hide it if it isn't a map.">possible map</span>}
+          {n.data.kind === 'vector' && <span className="muted">drawn map</span>}
+        </div>
+        <img className="map-img" src={`/api/adventures/${aid}/images/${n.data.file}`} alt="map" />
+        {n.data.areas?.length > 0 && <div className="chips">{n.data.areas.map((a: any, i: number) => <span key={i} className="chip">{a.label}{a.name ? ` ${a.name}` : ''}</span>)}</div>}
+      </>}
       {n.kind === 'statblock' && n.data?.statblock && (
         <p className="muted">AC {n.data.statblock.ac} · HP {n.data.statblock.hp} {n.data.statblock.hit_dice && `(${n.data.statblock.hit_dice})`} · CR {n.data.statblock.cr}</p>
       )}
