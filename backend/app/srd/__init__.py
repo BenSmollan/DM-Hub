@@ -207,7 +207,9 @@ def ensure_indexed(force: bool = False) -> int:
 # Search
 # ---------------------------------------------------------------------------
 STOP = set("a an the and or of to in on at is are was be can i you he she it we they do does did how what when "
-           "which who why with my your his her its our their if for from that this there as by me us".split())
+           "which who why with my your his her its our their if for from that this there as by me us work works working "
+           "happen happens rule rules mean means use using get gets got would could should will just still then "
+           "like okay ok so again any some".split())
 
 
 def _fts_query(q: str) -> str:

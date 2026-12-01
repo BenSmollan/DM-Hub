@@ -19,6 +19,11 @@ class VoiceID:
         self._encoder = None
         self._lock = threading.Lock()
         self.reason = ""
+        from ..config import env
+        if not env.voice_id:
+            self.available, self.reason = False, "Voice matching turned off (DMC_VOICE_ID=0)"
+            self.profiles = {}
+            return
         try:
             import resemblyzer  # noqa: F401
             self.available = True

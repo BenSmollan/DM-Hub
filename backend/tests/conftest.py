@@ -6,6 +6,7 @@ from pathlib import Path
 _TMP = tempfile.mkdtemp(prefix="dmc-test-")
 os.environ["DMC_DATA_DIR"] = _TMP          # must be set before app.config is imported
 os.environ["DMC_PHONE_MIC"] = "0"
+os.environ["DMC_VOICE_ID"] = "0"           # keep tests fast; voice ID is exercised separately
 os.environ["ANTHROPIC_API_KEY"] = ""
 os.environ["DEEPGRAM_API_KEY"] = ""
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))

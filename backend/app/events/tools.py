@@ -319,3 +319,6 @@ class Rewind(BaseModel):
 TOOLS["undo"] = ToolSpec("undo", "Undo the most recent action (or a specific one).", Undo, None)
 TOOLS["redo"] = ToolSpec("redo", "Redo the most recently undone action.", Redo, None)
 TOOLS["rewind"] = ToolSpec("rewind", "Rewind the game state by N minutes (itself undoable).", Rewind, None)
+
+
+from . import play_tools  # noqa: E402,F401  (registers Phase 2 tools)

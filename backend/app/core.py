@@ -53,6 +53,8 @@ class Copilot:
         run_migrations(self.db_url)
         init_engine(self.db_url)
         self._load_settings()
+        from . import srd
+        self.srd_count = srd.ensure_indexed()
         from .seed import ensure_campaign
         self.campaign_id = ensure_campaign(self)
         self.log = EventLog(self.campaign_id)
@@ -409,6 +411,19 @@ class Copilot:
                     .total_seconds() / 3600, 1 / 60)
         return {"session_usd": round(self.session_cost, 4), "per_hour_usd": round(self.session_cost / hours, 3),
                 "items": [{"kind": k, "provider": p, "usd": round(c or 0, 4), "calls": n} for k, p, c, n in rows]}
+
+    # ------------------------------------------------------------------ encounters
+    def encounter_report(self, method: str | None = None) -> dict:
+        from .encounters import evaluate, scale_suggestions
+        st = self.log.state
+        method = method or st["campaign"]["rules_version"]
+        levels = [c.get("level", 1) for c in st["characters"].values() if not st["party"].get(c["id"], {}).get("dead")]
+        mons = [{"name": c.get("base", c["name"]), "cr": c.get("statblock", {}).get("cr", 0),
+                 "xp": c.get("statblock", {}).get("xp", 0)}
+                for c in st["combat"]["combatants"].values() if c.get("kind") == "monster"]
+        out = evaluate(levels, mons, method)
+        out["scaling"] = scale_suggestions(levels, mons, method)
+        return out
 
     # ------------------------------------------------------------------ privacy / data
     def privacy(self) -> list[dict]:

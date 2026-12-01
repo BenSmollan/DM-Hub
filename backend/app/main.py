@@ -89,6 +89,25 @@ def create_app(db_url: str | None = None, *, phone: bool | None = None) -> FastA
     async def command(body: CommandIn):
         return await run_command(cp, body.text)
 
+    # ---------------------------------------------------------------- rules / SRD / encounters
+    @app.get("/api/rules/search")
+    async def rules_search(q: str, kind: str | None = None, limit: int = 10):
+        from . import srd
+        return srd.search(q, version=cp.log.state["campaign"]["rules_version"], kinds=[kind] if kind else None,
+                          limit=min(limit, 50))
+
+    @app.get("/api/srd/{kind}/{key}")
+    async def srd_entry(kind: str, key: str):
+        from . import srd
+        e = srd.get_entry(kind, key, cp.log.state["campaign"]["rules_version"])
+        if not e:
+            raise HTTPException(404, "Not found")
+        return e
+
+    @app.get("/api/encounter")
+    async def encounter(method: str | None = None):
+        return cp.encounter_report(method)
+
     # ---------------------------------------------------------------- transcript
     @app.get("/api/transcript")
     async def transcript(limit: int = 300, before_id: int | None = None, q: str | None = None, session_id: int | None = None):

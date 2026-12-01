@@ -30,6 +30,7 @@ class Env:
     anthropic_api_key: str = field(default_factory=lambda: _env("ANTHROPIC_API_KEY"))
     deepgram_api_key: str = field(default_factory=lambda: _env("DEEPGRAM_API_KEY"))
     deepgram_url: str = field(default_factory=lambda: _env("DEEPGRAM_URL", "wss://api.deepgram.com/v1/listen"))
+    voice_id: bool = field(default_factory=lambda: _env("DMC_VOICE_ID", "1") == "1")
     dev_mode: bool = field(default_factory=lambda: _env("DMC_DEV", "1") == "1")
 
     @property

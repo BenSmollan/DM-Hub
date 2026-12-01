@@ -29,6 +29,10 @@ def new_state() -> dict:
         "line_edits": {},    # str(line_id) -> {text?, person_id?}
         "diar_map": {},      # "channel|epoch|label" -> person_id
         "notes": [],         # {id, text, kind, ts}
+        # Phase 2 (see play_state.py)
+        "characters": {}, "party": {},
+        "combat": {"active": False, "round": 0, "current": None, "combatants": {}, "group_initiative": True},
+        "prompts": {}, "suggestions": {}, "location": "",
     }
 
 
@@ -119,3 +123,6 @@ def _diar_map_set(s, p):
 @reducer("note_add")
 def _note_add(s, p):
     s["notes"].append({"id": p["id"], "text": p["text"], "kind": p.get("kind", "note"), "ts": p.get("_ts")})
+
+
+from . import play_state  # noqa: E402,F401  (registers Phase 2 reducers)
