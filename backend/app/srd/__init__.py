@@ -9,6 +9,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import logging
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -17,6 +18,7 @@ from sqlalchemy import text
 
 from ..db import engine
 
+log = logging.getLogger(__name__)
 DATA = Path(__file__).parent / "data"
 VERSIONS = ("2014", "2024")
 SOURCE = {"2014": "SRD 5.1 (CC-BY-4.0)", "2024": "SRD 5.2 (CC-BY-4.0)"}
@@ -191,9 +193,12 @@ def ensure_indexed(force: bool = False) -> int:
         have = c.execute(text("SELECT value FROM settings WHERE key='_srd_hash'")).scalar()
         if have and json.loads(have) == want and not force:
             return c.execute(text("SELECT count(*) FROM srd_entries")).scalar()
-        c.execute(text("DELETE FROM srd_entries"))
         rows = [{"version": v, "kind": k, "key": key, "name": name, "body": body, "data": json.dumps(data)}
                 for v in VERSIONS for k, key, name, body, data in iter_entries(v)]
+        if not rows:  # never block startup: the app still works as a tracker without rules data
+            log.error("SRD data files are missing from %s: rules search and monster stat blocks are unavailable", DATA)
+            return 0
+        c.execute(text("DELETE FROM srd_entries"))
         c.execute(text("INSERT INTO srd_entries(version, kind, key, name, body, data) "
                        "VALUES (:version, :kind, :key, :name, :body, :data)"), rows)
         c.execute(text("INSERT INTO srd_fts(srd_fts) VALUES ('rebuild')"))

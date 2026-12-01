@@ -144,3 +144,14 @@ def test_offline_command_bar_understands_table_phrasing(client):
     assert cmd("Thorin takes 7 fire damage")["message"].startswith("Thorin Ironfist takes 7 fire")
     r = cmd("make it rain frogs")
     assert not r["ok"] and "ANTHROPIC_API_KEY" in r["message"]
+
+
+def test_bundled_srd_data_is_in_the_repository():
+    """Regression: a too-broad .gitignore once excluded the SRD snapshot, so fresh clones couldn't start."""
+    import subprocess
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    tracked = subprocess.run(["git", "ls-files", "backend/app/srd/data"], cwd=root, capture_output=True, text=True).stdout
+    if not (root / ".git").exists():
+        return
+    assert "2014/monsters.json.gz" in tracked and "2024/spells.json.gz" in tracked
