@@ -65,19 +65,51 @@ Later phases add `app/rules/` (SRD import + search), `app/listener/` (event extr
 | `voice_samples` | 1 | local voice embeddings per person (enrolment or learned from corrections, tied to the action group so undo forgets them) |
 | `settings` | 1 | runtime settings (key → JSON) |
 | `usage` | 1 | cost ledger (STT seconds, LLM tokens, USD) |
-| `rules_entries`, `spells`, `conditions`, `monsters` | 2 | SRD content, tagged by rules version so 2014 and 2024 coexist |
-| `characters` | 2 | imported PC sheets (source document + parsed sheet); live HP etc. lives in state |
+| `srd_entries` + `srd_fts` | 2 | SRD rules (split at sub-headings), conditions, spells, monsters (normalised stat blocks), items; `version` 2014/2024; FTS5 index |
 | `adventures`, `adventure_pages`, `adventure_nodes` | 3 | uploaded PDFs, page text/images, parsed outline (chapter/location/room/encounter/NPC/item/secret/read-aloud), each linked to source pages |
 | `encounters`, `statblocks` | 4 | ready-to-run encounters, custom stat blocks |
 | `maps`, `map_pins` | 5 | extracted map images, crops, pins linked to adventure nodes |
 
-**Derived state** (`state.py`, a JSON document rebuilt from the log; Phase 1 keys shown):
+**Derived state** (`state.py` + `play_state.py`, a JSON document rebuilt from the log):
 `campaign`, `people` (DM/players, character name, colour, aliases), `vocab`, `replacements` (learned auto-fixes),
-`line_edits`, `diar_map` (DM-taught "voice *n* on channel *c* is X"), `notes`. Later phases add `combat`
-(initiative, creature instances, HP, conditions, concentration, death saves, legendary/lair/recharge), `party`
-(per-PC resources), `location`, `clock`, `quests`, `npcs`, `loot`, `knowledge`.
+`line_edits`, `diar_map` (DM-taught "voice *n* on channel *c* is X"), `notes`;
+Phase 2: `characters` (sheets), `party` (HP, temp HP, conditions, exhaustion, slots/resources used, inspiration,
+concentration, death saves), `combat` (round, current turn, combatants with initiative, HP, stat block, legendary and
+Legendary Resistance use, recharge, reaction), `prompts` (concentration checks, death saves, recharge, condition
+effects, lair), `suggestions` (pending "Apply?" cards), `location`. Later phases add `clock`, `quests`, `npcs`,
+`loot`, `knowledge`. Character sheets are state (not a table) so edits are undoable like everything else.
 
 Edits to ingested content (e.g. fixing a parsed NPC) will also be events (overrides), so they are undoable too.
+
+## The listener (Phase 2)
+
+```
+final transcript line ──► debounce 0.8 s ──► prefilter (numbers, combat words, questions; else no call)
+        │                                         │
+        │                     ┌───────────────────┴───────────────────┐
+        │             Claude (live model)                    offline rules (always run;
+        │        state + last 20 lines + NEW lines           the only path without a key,
+        │        → report{events[], rules_questions[]}       or when the call fails)
+        │                     └───────────────────┬───────────────────┘
+        ▼                                         ▼
+  reference cards                each candidate {tool, params, confidence, line_ids, options}
+  (rules question → SRD,          ├─ confidence ≥ 0.85 and unambiguous → execute (actor "auto", Undo card)
+   spell cast, condition)         └─ otherwise → suggestion_add (an "Apply?" card with options)
+```
+
+* **Content first, speaker second.** "I" maps to the speaker's character only when the voice is known; an unknown
+  voice or a pronoun lowers confidence, so the change becomes a suggestion rather than a guess.
+* **Name resolution** (`play_tools.resolve_creature`): ids, names, first names, player names, "goblin 2", "the second
+  goblin", "the other one" (the creature not just acted on), "the wounded one". Several matches → `Ambiguous` → the
+  suggestion lists the options.
+* **Misheard names**: before matching, the listener snaps unknown capitalised words to known names (party, fight,
+  campaign vocabulary) by similarity (≥ 0.70 with the same first two letters). The transcript keeps what was heard.
+* **Rules live in the reducers.** Events carry intent (`damage 8 to goblin-1`); reducers apply temp HP, dropping to
+  0, death-save failures from damage, massive damage, start-of-turn effects (reaction reset, legendary actions,
+  condition durations, recharge/death-save/condition reminders). Undoing an earlier heal therefore re-computes every
+  later hit correctly.
+* **Push-to-talk** commands are transcribed separately; room-mic lines inside a push-to-talk window are kept in the
+  transcript but not sent to the listener, so a command is never applied twice.
 
 ## Speaker identification
 
@@ -104,5 +136,10 @@ relies on *what* was said first and *who* said it second.
 * **Phone mics** need HTTPS for microphone access, so a self-signed certificate is generated on first run and served
   on port 8443 (LAN). The DM's app itself stays on localhost.
 * **One active campaign** at a time in Phase 1 (campaign switching UI comes with character import in Phase 2).
-* Not yet built in Phase 1: push-to-talk voice for the command bar, dockable/rearrangeable panels, audio playback
-  jump-to from the transcript (audio is stored when enabled; playback comes with Phase 6 polish).
+* **Listener thresholds:** auto-apply at confidence ≥ 0.85 (Settings). Monster HP defaults to the stat block's
+  average. Group initiative is on by default (same-type monsters share one roll); turn it off when starting a fight.
+* **Resistance/immunity are applied automatically** when the damage type is stated and the defence is unconditional;
+  conditional ones ("nonmagical attacks") are flagged in the log entry, not applied.
+* **Condition durations** count down at the start of the affected creature's turn (a simplification of "until the end
+  of its next turn" wording; the DM can edit any time).
+* Not yet built: dockable/rearrangeable panels and audio playback jump-to from the transcript (Phase 6 polish).

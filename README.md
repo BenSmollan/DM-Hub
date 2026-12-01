@@ -4,9 +4,13 @@ A quiet, hands-off co-pilot for a Dungeon Master running **in-person D&D 5e**. I
 table, works out who is speaking, and keeps the game state so the DM never has to say *"hold on, let me check that."*
 Players never see it. It never speaks aloud.
 
-> **Status: Phase 1 of 6 (foundation and listening).** Live transcript with speaker identification, corrections that
-> stick, vocabulary, event log with undo/redo/rewind, command bar, phone-as-mic, cost tracking and privacy controls.
-> Combat, rules, adventure PDFs, maps and recaps arrive in later phases (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)).
+> **Status: Phase 2 of 6 (characters, combat and rules).**
+> Phase 1: live transcript with speaker identification, corrections that stick, vocabulary, event log with
+> undo/redo/rewind, command bar (typed or push-to-talk), phone-as-mic, cost tracking and privacy controls.
+> Phase 2: the **listener** tracks combat from what the table says (initiative, damage, healing, conditions,
+> concentration, spell slots, death saves, turns), the **SRD** (2014 + 2024) with cited rules answers, character
+> import (PDF / JSON / D&D Beyond best-effort), Party and Combat panels, and encounter difficulty.
+> Adventure PDFs, maps and recaps arrive in later phases (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)).
 
 ## Quick start
 
@@ -30,7 +34,7 @@ make start
 | Key | Used for | Without it |
 |---|---|---|
 | `DEEPGRAM_API_KEY` | Default speech-to-text: streaming, speaker separation (diarization), name boosting | Switch to **local Whisper** in Settings, or type lines by hand |
-| `ANTHROPIC_API_KEY` | Command bar (Claude) now; listener, rules answers and PDF parsing later | Command bar understands `undo`, `redo`, `rewind 5 min`, `note: …`, `vocab: …`, `pause`/`resume` |
+| `ANTHROPIC_API_KEY` | The listener (Claude Haiku 5.5 reads the table and reports events), the command bar, PDF parsing later | The **offline listener** handles explicit phrasing ("the goblin takes 8", "nineteen for Thorin", "I cast Bless"); the command bar understands the same, plus `undo`, `rewind 5 min`, `note: …`, `move the party to …` |
 
 The app never stops working when a key is missing, the network drops or a provider fails: it shows a small card and
 carries on as a manual tracker. Audio is buffered while a provider is unreachable and caught up when it returns.
@@ -65,9 +69,18 @@ Without `voice`, speaker ID still works via phone mics and via your corrections 
 6. **Fix anything, any time.** Click a line's text to correct it: a corrected name (e.g. *Strad → Strahd*) is added to
    the vocabulary and auto-fixed in future lines. Click a speaker name to relabel one line, or *all from this voice*
    to teach the copilot that voice. Every change is undoable.
-7. **Ctrl+K** opens the command bar: *"undo that"*, *"note: the mayor lied"*, *"vocab: Vespera, Saltmere"*,
-   *"rewind 5 min"*, *"pause listening"*.
-8. **Settings → Privacy & data** shows exactly what goes where, exports a JSON backup, deletes stored audio, and ends
+7. **Combat by talking.** Say “roll initiative” and the copilot starts combat with the monsters you just described;
+   spoken initiative rolls, damage, healing, conditions, spells and turn calls update the **Combat** tab. Clear changes
+   apply automatically with an **Undo** card on the Live tab; unclear ones (“the closest one took 6”, a number from an
+   unidentified voice) wait as **Apply?** cards with the likely options. Concentration checks (DC shown), death saves,
+   recharge rolls and condition effects pop up when the rules call for them. Rules questions at the table (“can I
+   hide as a bonus action?”) and spells being cast show the SRD text with its source.
+8. **Ctrl+K** opens the command bar: *"undo that"*, *"note: the mayor lied"*, *"vocab: Vespera, Saltmere"*,
+   *"rewind 5 min"*, *"pause listening"*, *"Grung has 5 HP left"*, *"give Lia inspiration"*. Hold the **🎙** button
+   (or the `` ` `` key) to say a command instead; the room mic ignores what you say while holding it.
+9. **Party tab → Add / import character**: the fillable 5e PDF sheet, a JSON export, or a D&D Beyond link
+   (best effort: it has no official API). You always review and edit the result before it is saved.
+10. **Settings → Privacy & data** shows exactly what goes where, exports a JSON backup, deletes stored audio, and ends
    the session.
 
 ### Keyboard shortcuts
@@ -77,6 +90,7 @@ Without `voice`, speaker ID still works via phone mics and via your corrections 
 | `Ctrl+K` | Command bar |
 | `Ctrl+Z` / `Ctrl+Shift+Z` (or `Ctrl+Y`) | Undo / redo |
 | `Alt+L` | Start / pause listening |
+| hold `` ` `` | Push-to-talk command |
 | `Alt+1` … `Alt+0`, `Alt+-` | Switch tabs |
 | `Enter` / `Esc` while editing a line | Save / cancel |
 
@@ -97,10 +111,19 @@ make replay    # replay fixtures/demo_session.jsonl through the app and print th
 ```
 
 * `backend/scripts/replay_transcript.py <fixture.jsonl> [--fix "heard=correct"]` replays a transcript through the
-  real app (in a temp database). Phase 2 extends it to print the listener's extracted events.
+  real app (temp database) and prints, per line, what the listener applied (AUTO), suggested (SUGGEST) and which rules
+  cards appeared, then the final party/combat state. Fixtures: `combat_demo.jsonl` (a short fight) and
+  `whisper_misheard_combat.jsonl` (the same fight as Whisper actually transcribed it from synthesized speech, with the
+  monster's name misheard four different ways).
+* **Run a fight as real speech:** `backend/scripts/make_demo_audio.py` synthesizes a fixture with four Piper TTS
+  voices; `e2e/speech_combat.cjs` plays it into Chromium's microphone and drives the real UI (browser mic → Whisper →
+  voice ID → listener), then prints the transcript, actions and final state.
 * Speech-to-text backends live behind one interface in `backend/app/stt/` (`deepgram`, `whisper`, `mock`).
   The `mock` backend plays a script, for tests and demos without a mic.
 * Database migrations: `cd backend && .venv/bin/alembic revision --autogenerate -m "…"`; they run automatically at
   startup.
 
-Rules and monster data will come from the CC-BY-4.0 5e SRD. Adventure content only ever comes from PDFs you upload.
+Rules and monster data come from the 5e SRD 5.1 and 5.2 (CC-BY-4.0, see `backend/app/srd/ATTRIBUTION.md`), bundled
+so they work offline; refresh with `backend/scripts/fetch_srd.py`. The 2024 SRD has no general rules sections in the
+source data, so a 2024 campaign's rules answers fall back to the 2014 text and say so on the card. Adventure content
+only ever comes from PDFs you upload.
