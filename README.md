@@ -4,17 +4,11 @@ A quiet, hands-off co-pilot for a Dungeon Master running **in-person D&D 5e**. I
 table, works out who is speaking, and keeps the game state so the DM never has to say *"hold on, let me check that."*
 Players never see it. It never speaks aloud.
 
-> **Status: Phases 1–3 of 6 built (Phase 3: adventure ingestion).**
-> Phase 1: live transcript with speaker identification, corrections that stick, vocabulary, event log with
-> undo/redo/rewind, command bar (typed or push-to-talk), phone-as-mic, cost tracking and privacy controls.
-> Phase 2: the **listener** tracks combat from what the table says (initiative, damage, healing, conditions,
-> concentration, spell slots, death saves, turns), the **SRD** (2014 + 2024) with cited rules answers, character
-> import (PDF / JSON / D&D Beyond best-effort), Party and Combat panels, and encounter difficulty.
-> Phase 3: upload an **adventure PDF** and browse it as chapters, places, encounters, NPCs, secrets, treasure,
-> hooks, read-aloud text, stat blocks and maps, each linked to its page; the copilot tracks **where the party is**
-> from your narration and shows **what's likely next**.
-> Encounter balancing from the book (Phase 4), map pins (Phase 5) and recaps/wiki (Phase 6) are next
-> (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)).
+> **Status: all six phases built.** Live transcript with voice identification · combat, party and rules tracked
+> from what the table says · adventure PDFs turned into a browsable outline with maps · ready-to-run encounters with
+> difficulty · maps with pins and a party marker that follows the narration · campaign wiki, quests, loose threads,
+> loot/XP ledger, recaps, prep and generators. Everything is editable and undoable.
+> See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it works.
 
 ## Install (Mac)
 
@@ -76,9 +70,25 @@ carries on as a manual tracker. Audio is buffered while a provider is unreachabl
    original page. Narrate (“you descend into the crypt”, “you head to area 3”) or click **We're here**; the strip at
    the top shows the likely next places with their monsters, treasure and secrets. **Start this encounter** sends the
    room's monsters to the Combat tab (SRD stat blocks, or the book's own).
-10. **Party tab → Add / import character**: the fillable 5e PDF sheet, a JSON export, or a D&D Beyond link
+10. **Encounters (Combat tab, or a place in the Adventure tab).** Every fight the reader found is listed with its
+    difficulty against your party (2014 or 2024 method) and the reasons. *Prepare* opens the editor: change counts
+    (the difficulty updates live), click a suggestion like “+2 Sahuagin → hard”, add any SRD monster, create a quick
+    custom stat block, note terrain and tactics. *Start* builds the fight with the right stat blocks (your own beat the
+    book's, the book's beat the SRD's) and puts the tactics on the Live tab.
+11. **Map tab.** The maps found in your PDF (or images you upload). *Pins from Claude* places every labelled room
+    Claude read off the map; without Claude, *Room pins* lines the rooms up on the left for you to drag into place.
+    Add pins for traps, secrets, treasure…; link them to adventure entries; mark what the players know and switch to
+    *Players' view*. The 🧭 party marker follows your narration. Grid overlay with scale; crop and rotate (originals
+    are kept).
+12. **NPCs & World, Notes & Recap, Generators.** NPCs from the adventure and anyone named at the table are recorded
+    (with first meeting, voice notes, secrets and who-knows-what); mentioning one shows their card on Live. Quests,
+    loose threads (promises the table makes are suggested automatically), and a loot/XP ledger that fills itself from
+    “you find 30 gold pieces” and from finished fights. When you end a session, a “previously on…” recap is written
+    and shown at the start of the next one, with a prep checklist. Generators: press 1–7 for names, NPCs, taverns,
+    shops, loot, rumours, weather.
+13. **Party tab → Add / import character**: the fillable 5e PDF sheet, a JSON export, or a D&D Beyond link
    (best effort: it has no official API). You always review and edit the result before it is saved.
-11. **Settings → Privacy & data** shows exactly what goes where, exports a JSON backup, deletes stored audio, and ends
+14. **Settings → Privacy & data** shows exactly what goes where, exports a JSON backup, deletes stored audio, and ends
    the session.
 
 ### Keyboard shortcuts
@@ -89,6 +99,7 @@ carries on as a manual tracker. Audio is buffered while a provider is unreachabl
 | `Ctrl+Z` / `Ctrl+Shift+Z` (or `Ctrl+Y`) | Undo / redo |
 | `Alt+L` | Start / pause listening |
 | hold `` ` `` | Push-to-talk command |
+| `1`–`7` (Generators tab) | Instant name / NPC / tavern / shop / loot / rumour / weather |
 | `Alt+1` … `Alt+0`, `Alt+-` | Switch tabs |
 | `Enter` / `Esc` while editing a line | Save / cancel |
 

@@ -80,7 +80,7 @@ async def test_recap_and_prep(client, adv):
     f = recap.facts(cp, cp.session_id)
     assert f["places"] == ["1. Flooded Nave"] and "Vespera Thorne" in f["met"] and f["combats"][0]["xp"] == 200
     text = recap.offline_recap(f)
-    assert "Flooded Nave" in text and "Sahuagin 1" in text and "10 gp" in text
+    assert "the Flooded Nave" in text and "2 sahuagin" in text and "10 gp" in text and "1." not in text
 
     class Fake:
         async def create(self, **kw):

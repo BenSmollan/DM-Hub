@@ -4,6 +4,7 @@ import { creature, turnOrder, useStore } from '../lib/store';
 import type { ActionGroup, GameState, Status } from '../lib/types';
 import { InterimLines, ManualLineInput, TranscriptLine, useAutoScroll } from '../components/common';
 import { PromptCard, RefCard, SuggestionCard, dismissCard } from '../components/play';
+import { useRecap } from './Notes';
 
 const MAX_CARDS = 3;
 
@@ -19,7 +20,16 @@ export default function LivePanel() {
   const recent = lines.slice(-14);
   const { ref, onScroll } = useAutoScroll(`${lines.length}:${JSON.stringify(interim).length}`);
 
+  const recap = useRecap();
+  const [recapHidden, setRecapHidden] = useState(() => { try { return localStorage.getItem('dmc.recapSeen') ?? ''; } catch { return ''; } });
   const items = buildCards(game, status, actions, cards);
+  if (recap && !recap.none && (recap.recap || recap.offline) && String(recap.session_id) !== recapHidden && lines.length < 30) {
+    items.unshift({ key: 'recap', node: (
+      <div className="card recap-card"><div className="card-title">Where we left off (session {recap.number})
+        <button className="x right" onClick={() => { try { localStorage.setItem('dmc.recapSeen', String(recap.session_id)); } catch { /* ignore */ } setRecapHidden(String(recap.session_id)); }}>×</button></div>
+        <div className="card-body readaloud-small">{recap.recap || recap.offline}</div>
+        {recap.left_off && <div className="small"><b>Left off:</b> {recap.left_off}</div>}</div>) });
+  }
   const visible = showAll ? items : items.slice(0, MAX_CARDS);
 
   return (

@@ -13,6 +13,8 @@ import PartyPanel from './panels/Party';
 import RulesPanel from './panels/Rules';
 import AdventurePanel from './panels/Adventure';
 import MapPanel from './panels/Map';
+import WorldPanel from './panels/World';
+import GeneratorsPanel from './panels/Generators';
 
 const TABS = [
   { id: 'live', label: 'Live' },
@@ -22,7 +24,7 @@ const TABS = [
   { id: 'map', label: 'Map' },
   { id: 'adventure', label: 'Adventure' },
   { id: 'world', label: 'NPCs & World' },
-  { id: 'notes', label: 'Notes' },
+  { id: 'notes', label: 'Notes & Recap' },
   { id: 'gen', label: 'Generators' },
   { id: 'transcript', label: 'Transcript' },
   { id: 'settings', label: 'Settings' },
@@ -83,6 +85,8 @@ export default function App() {
           tab === 'rules' ? <RulesPanel /> :
           tab === 'adventure' ? <AdventurePanel /> :
           tab === 'map' ? <MapPanel /> :
+          tab === 'world' ? <WorldPanel /> :
+          tab === 'gen' ? <GeneratorsPanel /> :
           <Placeholder tab={tab} />}
       </main>
       <Toasts />

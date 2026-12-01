@@ -79,7 +79,8 @@ Legendary Resistance use, recharge, reaction), `prompts` (concentration checks, 
 effects, lair), `suggestions` (pending "Apply?" cards), `location`. Later phases add `clock`, `quests`, `npcs`,
 `loot`, `knowledge`. Character sheets are state (not a table) so edits are undoable like everything else.
 
-Edits to ingested content (e.g. fixing a parsed NPC) will also be events (overrides), so they are undoable too.
+Phases 3–6 add `adventure` (active, scene, visited, edits), `bestiary`, `maps`, `world`, `quests`, `threads` and
+`ledger`. Edits to ingested content (e.g. fixing a parsed NPC) are events (overrides), so they are undoable too.
 
 ## The listener (Phase 2)
 
@@ -129,6 +130,27 @@ final transcript line ──► debounce 0.8 s ──► prefilter (numbers, com
 Parsed rows (`adventure_nodes`) are never edited; DM corrections are `adventure_edit` events and the current scene is
 a `scene_set` event, so both are undoable and replayable. Scanned (image-only) PDFs are reported clearly; OCR is not
 built yet.
+
+## Phases 4–6 in brief
+
+* **Encounters (4):** `state.bestiary` holds the campaign's own stat blocks (imported from the book at upload, or made
+  by the DM with `save_statblock`). `lookup_statblock` resolves a name: bestiary first, then the SRD by **exact**
+  name (plurals allowed) — a near miss never silently becomes a different monster. Encounter edits (counts, terrain,
+  tactics) are `adventure_edit` events; `start_encounter` starts combat, adds monsters, sets the scene and posts the
+  tactics as one undo step. Difficulty uses `encounters.evaluate` against the current party.
+* **Maps (5):** map images come from the adventure (`a{adventure}-n{node}`) or uploads (`u{n}`, `data/maps/`).
+  Pins, grid, party marker and image overrides live in `state.maps` (events: `map_pin_upsert`, `map_pin_remove`,
+  `map_update`). Crop/rotate writes a new file and points the map at it, so undo restores the original. Claude's map
+  reading (areas with x/y percentages) becomes pins linked to keyed rooms at import. The party marker sits on the pin
+  linked to the current scene.
+* **Memory (6):** `state.world` (NPCs, places, factions, items, with `met`, `knows`), `quests`, `threads`, `ledger`.
+  The listener records first meetings from names, coins and items found (SRD names auto-apply, others are suggested),
+  and promises (suggested). `recap.facts` rebuilds what happened in a session from the log (undone actions excluded);
+  the offline recap is assembled from those facts and Claude only rewrites them (secrets withheld). Ending a session
+  generates the recap in the background.
+* **Mac app:** `Install DM Copilot.command` → `mac/install.sh` builds an AppleScript stay-open applet in
+  /Applications. `mac/launch.sh` fast-forwards from GitHub, runs `scripts/setup.sh` (uv + Python 3.12, packages, UI
+  build; skipped when unchanged) and starts the server on :8765; quitting runs `mac/stop.sh`.
 
 ## Speaker identification
 

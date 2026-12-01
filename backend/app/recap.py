@@ -62,19 +62,35 @@ def facts(cp: "Copilot", session_id: int) -> dict:
     return out
 
 
+def _place(t: str) -> str:
+    import re
+    t = re.sub(r"^(?:(?:area|room)\s+)?[A-Z]?\d{1,3}[a-z]?[.:)]\s*", "", t, flags=re.I).strip()
+    return t if t[:4].lower() == "the " else f"the {t}"
+
+
+def _and(xs: list[str]) -> str:
+    return xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + " and " + xs[-1]
+
+
 def offline_recap(f: dict) -> str:
     bits = []
     if f["places"]:
-        bits.append("You travelled through " + ", ".join(f["places"]) + ".")
+        bits.append("You made your way through " + _and([_place(p) for p in f["places"]]) + ".")
     if f["met"]:
-        bits.append("You met " + ", ".join(f["met"]) + ".")
+        bits.append("You met " + _and(f["met"]) + ".")
     for c in f["combats"]:
         if c["defeated"]:
-            bits.append(f"You fought and defeated {', '.join(c['defeated'])} ({c['xp']} XP).")
+            import re
+            kinds: dict[str, int] = {}
+            for d in c["defeated"]:
+                base = re.sub(r"\s+\d+$", "", d)
+                kinds[base] = kinds.get(base, 0) + 1
+            foes = _and([f"{n} {k.lower()}" if n > 1 else f"a {k.lower()}" for k, n in kinds.items()])
+            bits.append(f"You fought and defeated {foes} ({c['xp']} XP).")
     if f["downed"]:
         bits.append(", ".join(dict.fromkeys(f["downed"])) + " went down during the fighting.")
     if f["loot"]:
-        bits.append("Loot: " + "; ".join(f["loot"]) + ".")
+        bits.append("You came away with " + _and([x.split(": ", 1)[-1] for x in f["loot"]]) + ".")
     if f["quests"]:
         bits.append(" ".join(q + "." for q in f["quests"]))
     if f["rests"]:
@@ -82,7 +98,7 @@ def offline_recap(f: dict) -> str:
     if f["notes"]:
         bits.append("Notes: " + " ".join(f["notes"]))
     if f["where"]:
-        bits.append(f"When we stopped, you were at {f['where']}.")
+        bits.append(f"When we stopped, you were in {_place(f['where'])}.")
     return " ".join(bits) or "Nothing was recorded this session."
 
 

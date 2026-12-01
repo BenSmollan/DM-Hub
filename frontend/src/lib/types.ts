@@ -52,7 +52,7 @@ export interface Suggestion {
 }
 
 export interface Card {
-  id: string; kind: 'rule' | 'spell' | 'condition'; title: string; body: string; source: string; line_id: number | null;
+  id: string; kind: 'rule' | 'spell' | 'condition' | 'npc' | 'nudge'; title: string; body: string; source: string; line_id: number | null;
   version_note: string; key: string; extra: { name: string; kind: string; key: string }[]; ts: number;
 }
 
@@ -67,6 +67,10 @@ export interface GameState {
   suggestions: Record<string, Suggestion>;
   location: string;
   bestiary: Record<string, StatBlock>;
+  world: Record<string, any>;
+  quests: Record<string, any>;
+  threads: Record<string, any>;
+  ledger: any[];
   maps: Record<string, { pins: Record<string, any>; grid: { on: boolean; size: number; dx?: number; dy?: number; feet?: number };
     party: { x: number; y: number } | null; image: string | null; title?: string }>;
   adventure: { active: number | null; scene: number | null; scene_title: string; visited: number[]; edits: Record<string, any> };

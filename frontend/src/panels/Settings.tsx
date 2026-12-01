@@ -340,6 +340,16 @@ function Providers() {
         <span className="mono">{Number(settings.auto_apply_confidence ?? 0.85).toFixed(2)}</span>
         <span className="muted small">Below this, changes wait for one tap (“Apply?”). Set to 1.00 to approve everything yourself.</span></div>
 
+      <h2>Pacing nudges</h2>
+      <label className="row"><input type="checkbox" checked={!!settings.spotlight_nudges} onChange={(e) => saveSettings({ spotlight_nudges: e.target.checked })} />
+        Gently point out quiet players and suggest breaks (off by default; shown only on the Live tab)</label>
+      {settings.spotlight_nudges && <>
+        <div className="row"><label>A player is “quiet” after (minutes)</label>
+          <input type="number" min={5} max={120} value={settings.quiet_minutes} onChange={(e) => saveSettings({ quiet_minutes: Number(e.target.value) })} /></div>
+        <div className="row"><label>Suggest a break every (minutes, 0 = never)</label>
+          <input type="number" min={0} max={300} value={settings.break_every_minutes} onChange={(e) => saveSettings({ break_every_minutes: Number(e.target.value) })} /></div>
+      </>}
+
       <h2>AI models</h2>
       <div className="row"><label>Live (fast)</label>
         <input value={settings.llm_live_model} onChange={(e) => setState((s) => ({ settings: { ...s.settings, llm_live_model: e.target.value } }))}
@@ -392,7 +402,10 @@ function Privacy() {
         </div>
       ) : <button className="btn ghost" onClick={() => setConfirm(true)}>Delete session audio</button>}
       <h3>Backup</h3>
-      <a className="btn ghost" href="/api/export">Export campaign (JSON)</a>
+      <div className="row tight">
+        <a className="btn ghost" href="/api/export">Export campaign (JSON)</a>
+        <a className="btn ghost" href="/api/export.md">Export campaign notes (Markdown)</a>
+      </div>
       <h3>Session</h3>
       <button className="btn ghost" onClick={async () => { await api.post('/api/session/end'); notify('Session ended. A new one has started.'); }}>End session and start the next</button>
     </div>
