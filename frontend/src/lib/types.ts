@@ -9,8 +9,63 @@ export interface Person {
 
 export interface VocabEntry { term: string; category: string; source: string }
 
+export interface Condition { name: string; rounds: number | null; note?: string; source?: string }
+
+export interface Action { name: string; desc: string; recharge?: number; per_day?: number; cost?: number; attack_bonus?: number }
+
+export interface StatBlock {
+  key: string; name: string; size?: string; type?: string; alignment?: string; ac: number; ac_note?: string; hp: number;
+  hit_dice?: string; speed?: string; abilities?: Record<string, number>; saves?: Record<string, number>;
+  skills?: Record<string, number>; senses?: string; languages?: string; resistances: string[]; vulnerabilities: string[];
+  immunities: string[]; condition_immunities: string[]; cr: number | string; xp: number; traits: Action[]; actions: Action[];
+  bonus_actions: Action[]; reactions: Action[]; legendary_actions: Action[]; legendary_per_round: number;
+  legendary_resistance: number; source?: string; custom?: boolean;
+}
+
+export interface Character {
+  id: string; name: string; player: string | null; race: string; classes: { name: string; level: number; subclass?: string }[];
+  level: number; max_hp: number; ac: number; speed: string; abilities: Record<string, number>; saves: Record<string, number>;
+  skills: Record<string, number>; passive_perception: number; init_bonus: number; prof_bonus: number;
+  spell_slots: Record<string, number>; pact_magic: boolean; spell_save_dc: number | null; spells: string[];
+  resources: Record<string, { max: number; recharge: 'short' | 'long' }>; resistances: string[]; immunities: string[];
+  vulnerabilities: string[]; features: string[]; senses: string; notes: string; source: string;
+}
+
+export interface PCState {
+  hp: number; max_hp: number; temp_hp: number; conditions: Condition[]; exhaustion: number;
+  slots_used: Record<string, number>; resources_used: Record<string, number>; inspiration: boolean;
+  concentration: { spell: string } | null; death_saves: { success: number; failure: number }; stable: boolean; dead: boolean;
+}
+
+export interface Combatant {
+  id: string; kind: 'pc' | 'monster'; name: string; base?: string; initiative: number | null; init_bonus: number;
+  reaction_used: boolean; hp?: number; max_hp?: number; temp_hp?: number; ac?: number; conditions?: Condition[];
+  concentration?: { spell: string } | null; statblock?: StatBlock; legendary_used?: number; lr_used?: number;
+  recharge?: Record<string, boolean>; defeated?: boolean; notes?: string; group?: string | null;
+}
+
+export interface Prompt { id: string; kind: string; text: string; target: string | null; data: Record<string, any> }
+
+export interface Suggestion {
+  id: string; tool: string; params: Record<string, any>; preview: string; reason: string; confidence: number;
+  line_ids: number[]; options: { label: string; params: Record<string, any>; preview: string }[]; ts?: string;
+}
+
+export interface Card {
+  id: string; kind: 'rule' | 'spell' | 'condition'; title: string; body: string; source: string; line_id: number | null;
+  version_note: string; key: string; extra: { name: string; kind: string; key: string }[]; ts: number;
+}
+
+export interface SrdHit { kind: string; key: string; name: string; text: string; version: string; data: any; source: string; version_note: string }
+
 export interface GameState {
   campaign: { name: string; rules_version: '2014' | '2024' };
+  characters: Record<string, Character>;
+  party: Record<string, PCState>;
+  combat: { active: boolean; round: number; current: string | null; combatants: Record<string, Combatant>; group_initiative: boolean };
+  prompts: Record<string, Prompt>;
+  suggestions: Record<string, Suggestion>;
+  location: string;
   people: Record<string, Person>;
   vocab: Record<string, VocabEntry>;
   replacements: Record<string, string>;
@@ -76,6 +131,7 @@ export interface Status {
   cost: { session_usd: number; cap_usd: number };
   voice: { available: boolean; reason: string; counts: Record<string, number> };
   phone_enabled: boolean;
+  listener: { mode: string; llm: boolean; last_used: string; last_error: string; pending: number };
 }
 
 export type Settings = Record<string, any>;
@@ -93,4 +149,5 @@ export interface Bootstrap {
   settings: Settings;
   status: Status;
   providers: Record<string, { label: string; cloud: boolean; destination: string }>;
+  cards: Card[];
 }

@@ -212,6 +212,9 @@ STOP = set("a an the and or of to in on at is are was be can i you he she it we 
            "like okay ok so again any some".split())
 
 
+QUESTION = re.compile(r"^\s*(?:wait,?\s*|so,?\s*|hold on,?\s*)?(?:can|could|does|do|how|what|is|are|when|if|would|should|may)\b", re.I)
+
+
 def _fts_query(q: str) -> str:
     toks = [t for t in re.findall(r"[a-z0-9']+", q.lower()) if t not in STOP and len(t) > 1]
     return " OR ".join(f'"{t}"*' for t in toks[:12])
@@ -246,6 +249,8 @@ def search(q: str, *, version: str = "2014", kinds: list[str] | None = None, lim
             # not on an item or monster that happens to share a word.
             penalty = {"rule": 0, "condition": 0, "spell": 1.5, "damage_type": 1, "monster": 7, "magic_item": 9,
                        "equipment": 10}
+            if QUESTION.match(q):  # "can I…", "how does…": the answer is almost always a rule
+                penalty |= {"rule": -2, "condition": 0, "spell": 4}
             for r in sorted(rows, key=lambda r: (r.score + (0 if r.version == version else 5)
                                                  + (0 if kinds else penalty.get(r.kind, 3)))):
                 if r.version != version and r.kind in have_version:

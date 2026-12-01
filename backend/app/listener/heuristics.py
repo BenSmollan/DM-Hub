@@ -6,6 +6,7 @@ unknown speaker lowers confidence so the result becomes a suggestion, not an act
 """
 from __future__ import annotations
 
+import difflib
 import re
 from dataclasses import dataclass, field
 
@@ -67,9 +68,10 @@ class Extractor:
         alt = "|".join(re.escape(n) for n in names) or "(?!x)x"
         ordinal = r"(?:first|second|third|fourth|fifth|last|other|remaining|closest|nearest|big|small|wounded)\s+"
         # a creature reference: a known name, "the goblin 2", "the second goblin", or a pronoun
-        self.NAME = (rf"(?:(?:the\s+)?(?:{ordinal})?(?:{alt})(?:\s+\d+)?|(?:the\s+)?(?:first|second|third|fourth|other|last|remaining|"
+        self.NAME = (rf"(?:(?:the\s+)?(?:{ordinal})?(?:{alt})\b(?:\s+\d+\b)?|(?:the\s+)?(?:first|second|third|fourth|other|last|remaining|"
                      rf"closest|nearest|wounded)\s+one|the\s+(?:{ordinal})?[a-z][a-z-]+(?:\s+\d+)?|I|me|myself|you|it|him|her|them|he|she|they)")
         self.monster_names = srd.name_index("monster", version)
+        self.known_words = _known_words(state)
         self.spell_names = srd.name_index("spell", version)
 
     # ---------------------------------------------------------------- helpers
@@ -106,7 +108,7 @@ class Extractor:
                     and not c.get("defeated") and base.rstrip("s").lower() in c["name"].lower()]
             rest = [c for c in pool if c["id"] != self.recent_targets[0]]
             if len(pool) == 2 and len(rest) == 1:
-                return rest[0]["name"], 0.95
+                return rest[0]["name"], 1.0
         rel = re.fullmatch(r"(?:the\s+)?(first|second|third|fourth|other|last|remaining|closest|nearest|wounded)\s+one", r)
         if rel:  # "the first one" → "first <monster mentioned most recently>"
             base = self.last_monster_base(context + [line])
@@ -137,8 +139,50 @@ class Extractor:
                 return ms[-1].group(0)
         return None
 
+    def canon(self, text: str) -> str:
+        """Snap misheard proper nouns to names we know ("Sahuajan" → "Sahuagin", "19.4 Thorin" → "19 for Thorin")."""
+        text = re.sub(r"\b(\d+)\.4\s+(?=[A-Za-z])", r"\1 for ", text)   # Whisper hears "nineteen for X" as "19.4 X"
+        text = re.sub(r"\b([A-Za-z]{4,})(\d{1,2})\b", r"\1 \2", text)    # "Sahuagin1" → "Sahuagin 1"
+        toks = list(re.finditer(r"[A-Za-z][A-Za-z'’-]*", text))
+        out, last, i = [], 0, 0
+        while i < len(toks):
+            done = False
+            for n in (2, 1):  # try "sahuad in" as one word first
+                if i + n > len(toks):
+                    continue
+                span = toks[i:i + n]
+                if n == 2 and span[1].start() - span[0].end() > 1:
+                    continue
+                word = "".join(re.sub(r"[^A-Za-z]", "", t.group(0)) for t in span)
+                if n == 2 and re.sub(r"[^a-z]", "", span[0].group(0).lower()) in self.known_words:
+                    continue
+                best = self._closest(word, capitalised=span[0].group(0)[0].isupper(), joined=n == 2)
+                if best:
+                    out += [text[last:span[0].start()], best]
+                    last, i, done = span[-1].end(), i + n, True
+                    break
+            if not done:
+                i += 1
+        out.append(text[last:])
+        return "".join(out)
+
+    def _closest(self, word: str, capitalised: bool, joined: bool = False) -> str | None:
+        low = word.lower()
+        if len(low) < 5 or low in self.known_words or low in COMMON or (not capitalised and len(low) < 6):
+            return None
+        best, score = None, 0.0
+        for k, canon in self.known_words.items():
+            if k[:2] != low[:2] or abs(len(k) - len(low)) > (1 if joined else 3):
+                continue
+            r = difflib.SequenceMatcher(None, low, k).ratio()
+            if r > score:
+                best, score = canon, r
+        return best if score >= 0.7 else None
+
     # ---------------------------------------------------------------- main
     def extract(self, new_lines: list[dict], context: list[dict]) -> tuple[list[Candidate], list[Card]]:
+        new_lines = [ln | {"text": self.canon(ln["text"])} for ln in new_lines]
+        context = [ln | {"text": self.canon(ln["text"])} for ln in context]
         cands: list[Candidate] = []
         cards: list[Card] = []
         seen_ctx = list(context)
@@ -240,6 +284,8 @@ class Extractor:
         m = re.search(rf"(?:\b(?:that'?s|for|deal|deals|dealing|do|does|doing|did|it'?s)\s+|^|[.,;!:]\s*|\band\s+)(?P<n>\d+)\s*"
                       rf"(?:points?\s+of\s+)?(?P<type>{DT})?\s*damage(?:\s+(?:to|on|against)\s+(?P<who>{N}))?", t, re.I)
         if not m:
+            m = re.search(rf"\s(?P<n>\d+)\s+(?:points?\s+of\s+)?(?P<type>{DT})?\s*damage(?P<who>)", t, re.I)
+        if not m:
             return out
         if m.group("who"):
             who, mult = self.target(m.group("who"), ln, ctx)
@@ -251,7 +297,8 @@ class Extractor:
         same_speaker = [x for x in ctx[-4:] if x.get("speaker_id") == ln.get("speaker_id")] + [ln]
         for x in reversed(same_speaker):
             for am in re.finditer(aim, normalize_numbers(x["text"]), re.I):
-                who, mult = self.target(am.group("who"), x, ctx)
+                ref = re.sub(rf"\s+{m.group('n')}$", "", am.group("who")) if x is ln else am.group("who")
+                who, mult = self.target(ref, x, ctx)
                 if who and who.lower() not in ("you",):
                     between = [y for y in ctx if y["id"] > x["id"]] if x is not ln else []
                     confirmed = any(self.is_dm(y) and re.search(r"\bhits?\b|\bthat works\b|\broll damage\b", y["text"], re.I)
@@ -503,6 +550,34 @@ class Extractor:
                 if e:
                     cards.append(Card("spell", e["name"], e["text"], e["source"], ln["id"], e["version_note"], f"spell:{e['key']}"))
         return cards
+
+
+COMMON = set("""about after again against always another anything around attack attacks before behind being
+between bonus bridge castle chapel damage dragon dungeon either enough every falls first flooded forest
+further great healing health inside little monster mostly nothing number other people player plenty points
+rather really reaction right round saving second should shield should since slashing something spell standing
+still sword their there these thing think third those though thought three through throw together tonight
+toward trident turns under until water where which while whole wizard words would""".split())
+
+
+def _known_words(st: dict) -> dict[str, str]:
+    """lowercase word → canonical spelling, for names the table is likely to say."""
+    words: dict[str, str] = {}
+
+    def add(name: str):
+        for w in re.findall(r"[A-Za-z][A-Za-z'-]+", name or ""):
+            if len(w) >= 4:
+                words.setdefault(re.sub(r"[^a-z]", "", w.lower()), w)
+    for ch in st["characters"].values():
+        add(ch["name"])
+    for p in st["people"].values():
+        add(p["name"])
+    for c in st["combat"]["combatants"].values():
+        add(c.get("base") or c["name"])
+    for v in st["vocab"].values():
+        if v.get("category") in ("person", "npc", "monster", "place", "faction", "correction"):
+            add(v["term"])
+    return words
 
 
 def _next_alive(st, order, current):

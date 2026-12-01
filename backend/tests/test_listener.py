@@ -107,3 +107,35 @@ async def test_llm_extractor_with_fake_claude(client):
     assert st["combat"]["combatants"]["goblin-1"]["hp"] == 0                   # 0.9 → applied
     assert [s["tool"] for s in st["suggestions"].values()] == ["set_condition"]  # 0.4 → suggestion
     assert cp.session_cost > 0
+
+
+def test_real_whisper_transcript_with_misheard_names(client):
+    """Recorded Whisper output of the synthesized fight: monster names misheard four different ways,
+    "nineteen for Thorin" heard as "19.4 Thorin". The listener must still end in the right state."""
+    for row in map(json.loads, (FIX / "whisper_misheard_combat.jsonl").read_text().splitlines()):
+        say(client, row["text"], row["speaker"])
+    st = state(client)
+    cs = st["combat"]["combatants"]
+    assert cs["sahuagin-1"]["defeated"] and cs["sahuagin-2"]["defeated"]
+    assert [cs[x]["initiative"] for x in ("thorin", "lia", "aldric", "sahuagin-1")] == [19, 15, 12, 13]
+    assert (st["party"]["lia"]["hp"], st["party"]["aldric"]["hp"]) == (13, 18)
+    assert st["party"]["aldric"]["concentration"] == {"spell": "Bless"}
+    # the transcript keeps what was actually heard; only the listener's matching is corrected
+    assert any("Sahuajan" in ln["text"] for ln in client.get("/api/transcript").json())
+
+
+def test_canonicalisation_is_conservative(client):
+    from app.listener.heuristics import Extractor
+    ex = Extractor(client.app_state.cp.log.state, "2014")
+    assert ex.canon("two sahuad in burst out") == "two Sahuagin burst out"
+    assert ex.canon("The Sahuagin are up") == "The Sahuagin are up"
+    assert ex.canon("a thorn bush and other things") == "a thorn bush and other things"   # lowercase English word kept
+    assert ex.canon("Leary's knocked prone") == "Leary's knocked prone"                   # too different: left alone
+
+
+def test_glued_numbers_and_name_prefixes(client):
+    say(client, "Two goblins attack! Roll initiative.", "dm")
+    say(client, "I hit goblin1 for 3 damage.", "marcus")
+    say(client, "I stab the other goblin 5 damage.", "priya")      # "goblin 5" is not "Goblin 1" + "5"
+    cs = state(client)["combat"]["combatants"]
+    assert (cs["goblin-1"]["hp"], cs["goblin-2"]["hp"]) == (4, 2)

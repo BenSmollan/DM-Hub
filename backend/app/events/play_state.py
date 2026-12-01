@@ -134,7 +134,8 @@ def _wake(r: dict) -> None:
     if "death_saves" in r:
         r["death_saves"] = {"success": 0, "failure": 0}
         r["stable"] = False
-    r["defeated"] = False if "defeated" in r else r.get("defeated")
+    if "death_saves" not in r:  # monsters
+        r["defeated"] = False
 
 
 @reducer("hp_set")
@@ -150,7 +151,7 @@ def _hp_set(s, p):
         if r["hp"] > 0:
             r["dead"] = False if "dead" in r else r.get("dead")
             _wake(r)
-        elif "defeated" in r:
+        elif not _is_pc(s, p["target"]):
             r["defeated"] = True
     if p.get("temp_hp") is not None:
         r["temp_hp"] = max(0, int(p["temp_hp"]))

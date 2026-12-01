@@ -318,6 +318,21 @@ function Providers() {
       <div className="row"><label>Close the stream after silence (s)</label>
         <input type="number" min={5} max={300} value={settings.idle_close_s} onChange={(e) => num('idle_close_s', e.target.value)} /></div>
 
+      <h2>Listener</h2>
+      <div className="row"><label>Extract game events with</label>
+        <select value={settings.listener_mode} onChange={(e) => saveSettings({ listener_mode: e.target.value })}>
+          <option value="auto">Claude when available, offline rules otherwise</option>
+          <option value="rules">Offline rules only (free, explicit phrasing)</option>
+          <option value="off">Off (manual tracking only)</option>
+        </select>
+        {status?.listener?.last_error && <span className="pill warn" title={status.listener.last_error}>last call failed</span>}</div>
+      <div className="row"><label>Apply automatically at confidence ≥</label>
+        <input type="range" min={0.5} max={1} step={0.01} value={settings.auto_apply_confidence ?? 0.85}
+               onChange={(e) => setState((s) => ({ settings: { ...s.settings, auto_apply_confidence: Number(e.target.value) } }))}
+               onMouseUp={(e) => saveSettings({ auto_apply_confidence: Number((e.target as HTMLInputElement).value) })} />
+        <span className="mono">{Number(settings.auto_apply_confidence ?? 0.85).toFixed(2)}</span>
+        <span className="muted small">Below this, changes wait for one tap (“Apply?”). Set to 1.00 to approve everything yourself.</span></div>
+
       <h2>AI models</h2>
       <div className="row"><label>Live (fast)</label>
         <input value={settings.llm_live_model} onChange={(e) => setState((s) => ({ settings: { ...s.settings, llm_live_model: e.target.value } }))}

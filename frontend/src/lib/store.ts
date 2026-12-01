@@ -1,6 +1,6 @@
 // Tiny global store (no dependency): server pushes over /ws/ui, components subscribe with useStore().
 import { useSyncExternalStore } from 'react';
-import type { ActionGroup, Bootstrap, GameState, Line, Notice, SessionInfo, Settings, Status } from './types';
+import type { ActionGroup, Bootstrap, Card, Combatant, GameState, Line, Notice, SessionInfo, Settings, Status } from './types';
 
 export interface AppState {
   ready: boolean;
@@ -14,11 +14,12 @@ export interface AppState {
   status: Status | null;
   providers: Bootstrap['providers'];
   notices: Notice[];
+  cards: Card[];
 }
 
 let state: AppState = {
   ready: false, connected: false, session: null, game: null, lines: [], interim: {}, actions: [],
-  settings: {}, status: null, providers: {}, notices: [],
+  settings: {}, status: null, providers: {}, notices: [], cards: [],
 };
 const listeners = new Set<() => void>();
 
@@ -52,7 +53,7 @@ export function upsertLine(line: Line) {
 export function applyBootstrap(b: Bootstrap) {
   setState({
     ready: true, session: b.session, game: b.state, lines: b.lines, actions: b.actions,
-    settings: b.settings, status: b.status, providers: b.providers, interim: {},
+    settings: b.settings, status: b.status, providers: b.providers, interim: {}, cards: b.cards ?? [],
   });
 }
 
@@ -61,4 +62,21 @@ export function personLabel(game: GameState | null, id: string | null | undefine
   const p = id && game?.people[id];
   if (!p) return { name: 'Unknown', char: '', color: '#6b7280' };
   return { name: p.name, char: p.character_name, color: p.color };
+}
+
+/** Combatants in initiative order (ties: higher bonus first, then name). */
+export function turnOrder(game: GameState | null): Combatant[] {
+  if (!game) return [];
+  return Object.values(game.combat.combatants).sort((a, b) =>
+    (b.initiative ?? -99) - (a.initiative ?? -99) || b.init_bonus - a.init_bonus || a.name.localeCompare(b.name));
+}
+
+/** HP/conditions live on the party record for PCs and on the combatant for monsters. */
+export function creature(game: GameState, id: string): { hp: number; max_hp: number; temp_hp: number; conditions: any[];
+  concentration: { spell: string } | null; dead?: boolean; down: boolean } {
+  const pc = game.party[id];
+  if (pc) return { ...pc, down: pc.dead || pc.hp === 0 };
+  const c = game.combat.combatants[id];
+  return { hp: c?.hp ?? 0, max_hp: c?.max_hp ?? 1, temp_hp: c?.temp_hp ?? 0, conditions: c?.conditions ?? [],
+    concentration: c?.concentration ?? null, down: !!c?.defeated };
 }

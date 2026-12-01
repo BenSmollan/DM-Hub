@@ -8,6 +8,9 @@ import TranscriptPanel from './panels/Transcript';
 import SettingsPanel from './panels/Settings';
 import NotesPanel from './panels/Notes';
 import Placeholder from './panels/Placeholder';
+import CombatPanel from './panels/Combat';
+import PartyPanel from './panels/Party';
+import RulesPanel from './panels/Rules';
 
 const TABS = [
   { id: 'live', label: 'Live' },
@@ -30,6 +33,8 @@ export default function App() {
   const [tab, setTab] = useState<TabId>(() => (localStorage.getItem('dmc.tab') as TabId) || 'live');
   const cmdRef = useRef<HTMLInputElement>(null);
   const ready = useStore((s) => s.ready);
+  const combatActive = useStore((s) => !!s.game?.combat.active);
+  const pendingCount = useStore((s) => (s.game ? Object.keys(s.game.suggestions).length + Object.keys(s.game.prompts).length : 0));
 
   useEffect(() => { connectLive(); }, []);
   useEffect(() => { try { localStorage.setItem('dmc.tab', tab); } catch { /* ignore */ } }, [tab]);
@@ -60,7 +65,8 @@ export default function App() {
         {TABS.map((t, i) => (
           <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'active' : ''}
                   onClick={() => setTab(t.id)} title={i < 10 ? `Alt+${(i + 1) % 10}` : 'Alt+-'}>
-            {t.label}
+            {t.label}{t.id === 'combat' && combatActive ? ' ⚔' : ''}
+            {t.id === 'live' && pendingCount > 0 && tab !== 'live' ? <span className="badge-dot">{pendingCount}</span> : null}
           </button>
         ))}
       </nav>
@@ -70,6 +76,9 @@ export default function App() {
           tab === 'transcript' ? <TranscriptPanel /> :
           tab === 'settings' ? <SettingsPanel /> :
           tab === 'notes' ? <NotesPanel /> :
+          tab === 'combat' ? <CombatPanel /> :
+          tab === 'party' ? <PartyPanel /> :
+          tab === 'rules' ? <RulesPanel /> :
           <Placeholder tab={tab} />}
       </main>
       <Toasts />

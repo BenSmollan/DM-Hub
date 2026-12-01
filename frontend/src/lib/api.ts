@@ -75,6 +75,8 @@ export function connectLive() {
       case 'settings': setState({ settings: data }); break;
       case 'voices': setState((s) => (s.status ? { status: { ...s.status, voice: data } } : {})); break;
       case 'notice': notify(data.text, data.level); break;
+      case 'card': setState((s) => ({ cards: [...s.cards.filter((c) => c.id !== data.id), data].slice(-30) })); break;
+      case 'cards': setState({ cards: data }); break;
       case 'reload': loadBootstrap(); break;
     }
   };
