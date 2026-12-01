@@ -93,6 +93,32 @@ def create_app(db_url: str | None = None, *, phone: bool | None = None) -> FastA
     async def command(body: CommandIn):
         return await run_command(cp, body.text)
 
+    @app.post("/api/ptt")
+    async def ptt(body: ListeningIn):
+        """Push-to-talk held (paused=False means 'held'): room-mic speech in this window is a command, not table talk."""
+        cp.set_ptt(not body.paused)
+        return {"ok": True}
+
+    @app.post("/api/command/voice")
+    async def command_voice(request: Request):
+        from .stt import STTUnavailable
+        from .stt.clip import transcribe_clip
+        pcm = await request.body()
+        if len(pcm) < 16000 * 2 * 0.3:
+            return {"ok": False, "message": "Too short: hold the key while you speak."}
+        try:
+            text, provider = await transcribe_clip(pcm, cp.settings(), [v["term"] for v in cp.log.state["vocab"].values()])
+        except STTUnavailable as e:
+            return {"ok": False, "message": f"Voice commands need speech-to-text: {e}"}
+        except Exception as e:
+            return {"ok": False, "message": f"Couldn't transcribe ({type(e).__name__}). Type the command instead."}
+        if provider == "deepgram":
+            cp.bill_stt(len(pcm) / 2 / 16000)
+        if not text:
+            return {"ok": False, "message": "Didn't catch that."}
+        result = await run_command(cp, text)
+        return result | {"heard": text}
+
     # ---------------------------------------------------------------- listener: suggestions & cards
     @app.post("/api/suggestions/{sid}/accept")
     async def accept(sid: str, body: AcceptIn | None = None):

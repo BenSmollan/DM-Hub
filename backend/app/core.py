@@ -47,6 +47,7 @@ class Copilot:
         self._status_pending = False
         self.session_cost = 0.0
         self.audio: AudioManager | None = None
+        self.ptt_windows: list[list[float]] = []   # [start, end] wall times when the DM held push-to-talk
 
     # ------------------------------------------------------------------ lifecycle
     async def start(self) -> None:
@@ -259,7 +260,7 @@ class Copilot:
     async def ingest_line(self, *, text: str, channel: str, epoch: int = 0, diar_label: int | None = None,
                           person_id: str | None = None, speaker_source: str = "", speaker_conf: float | None = None,
                           t_start: float = 0.0, t_end: float = 0.0, confidence: float | None = None,
-                          provider: str = "", embedding: np.ndarray | None = None) -> dict:
+                          provider: str = "", embedding: np.ndarray | None = None, listen: bool = True) -> dict:
         fixed = apply_replacements(text, self.log.state["replacements"])
         with session_scope() as s:
             row = TranscriptLine(session_id=self.session_id, channel=channel, epoch=epoch, diar_label=diar_label,
@@ -274,7 +275,7 @@ class Copilot:
             while len(self.line_emb) > 1000:
                 self.line_emb.popitem(last=False)
         self.hub.send("line", line)
-        if getattr(self, "listener", None):
+        if listen and getattr(self, "listener", None):
             self.listener.on_line(line)
         return line
 
@@ -292,9 +293,12 @@ class Copilot:
         if not r.text.strip():
             return
         pid, src, conf, emb = await self._resolve_speaker(ch, epoch, r.speaker, t0, t1)
+        import time
+        command = ch.info.kind == "room" and self.in_ptt(time.time(), max(0.0, t1 - t0))
         await self.ingest_line(text=r.text.strip(), channel=ch.info.id, epoch=epoch, diar_label=r.speaker,
-                               person_id=pid, speaker_source=src, speaker_conf=conf, t_start=t0, t_end=t1,
-                               confidence=r.confidence, provider=self.settings()["stt_provider"], embedding=emb)
+                               person_id=pid, speaker_source="command" if command else src, speaker_conf=conf,
+                               t_start=t0, t_end=t1, confidence=r.confidence, provider=self.settings()["stt_provider"],
+                               embedding=emb, listen=not command)
         self.hub.send("interim", {"channel": ch.info.id, "text": "", "diar_label": r.speaker})
 
     async def _resolve_speaker(self, ch: AudioChannel, epoch: int, label: int | None, t0: float, t1: float):
@@ -320,6 +324,19 @@ class Copilot:
         if label is not None and key in self.epoch_votes:
             return self.epoch_votes[key], "voiceprint", 0.6, emb
         return None, "", None, emb
+
+    # ------------------------------------------------------------------ push-to-talk
+    def set_ptt(self, held: bool) -> None:
+        import time
+        now = time.time()
+        if held:
+            self.ptt_windows = [w for w in self.ptt_windows if now - w[1] < 120] + [[now, float("inf")]]
+        elif self.ptt_windows and self.ptt_windows[-1][1] == float("inf"):
+            self.ptt_windows[-1][1] = now
+
+    def in_ptt(self, line_end_wall: float, duration: float) -> bool:
+        start = line_end_wall - duration - 1.0
+        return any(start <= w[1] + 2.5 and line_end_wall >= w[0] for w in self.ptt_windows)
 
     # ------------------------------------------------------------------ voices
     def _refresh_voice_profiles(self) -> None:

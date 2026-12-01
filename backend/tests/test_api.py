@@ -42,7 +42,7 @@ def test_command_offline_fallbacks(client):
     assert r["ok"] and "grung" not in client.get("/api/state").json()["vocab"]
     r = client.post("/api/command", json={"text": "note: Vespera lied about the key"}).json()
     assert r["ok"] and client.get("/api/state").json()["notes"][-1]["text"] == "Vespera lied about the key"
-    r = client.post("/api/command", json={"text": "give Lia inspiration"}).json()
+    r = client.post("/api/command", json={"text": "summarise last session for me"}).json()
     assert not r["ok"] and "ANTHROPIC_API_KEY" in r["message"]
 
 
@@ -113,3 +113,34 @@ def test_phone_page_and_socket(client):
     with phone.websocket_connect(f"/ws?t={tok}") as ws:
         ws.send_bytes(bytes(3200))
     assert tokens.issue("sam") != tok and tokens.person(tok) is None  # new QR revokes the old link
+
+
+def test_push_to_talk_command_and_room_mic_overlap(client):
+    import time
+
+    from app.stt.mock import SCRIPT
+    client.put("/api/settings", json={"stt_provider": "mock"})
+    SCRIPT.clear()
+    SCRIPT.append((0, "note: the mayor is lying"))
+    r = client.post("/api/command/voice", content=bytes(16000 * 2)).json()
+    assert r["ok"] and r["heard"] == "note: the mayor is lying"
+    assert client.get("/api/state").json()["notes"][-1]["text"] == "the mayor is lying"
+    # the same words reaching the room mic while PTT was held must not be treated as table talk
+    cp = client.app_state.cp
+    client.post("/api/ptt", json={"paused": False})
+    time.sleep(0.05)
+    client.post("/api/ptt", json={"paused": True})
+    assert cp.in_ptt(time.time(), 1.0) and not cp.in_ptt(time.time() + 60, 1.0)
+
+
+def test_offline_command_bar_understands_table_phrasing(client):
+    def cmd(t):
+        return client.post("/api/command", json={"text": t}).json()
+    assert cmd("Lia has 5 HP left")["ok"]
+    assert cmd("give Lia inspiration")["ok"]
+    assert cmd("move the party to the crypt")["ok"]
+    st = client.get("/api/state").json()
+    assert st["party"]["lia"]["hp"] == 5 and st["party"]["lia"]["inspiration"] and st["location"] == "Crypt"
+    assert cmd("Thorin takes 7 fire damage")["message"].startswith("Thorin Ironfist takes 7 fire")
+    r = cmd("make it rain frogs")
+    assert not r["ok"] and "ANTHROPIC_API_KEY" in r["message"]

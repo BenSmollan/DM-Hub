@@ -172,7 +172,7 @@ export function PromptCard({ p }: { p: Prompt }) {
   return (
     <div className={`card prompt ${p.kind}`}>
       <div className="card-title">{p.kind === 'concentration' ? 'Concentration check' : p.kind === 'death_save' ? 'Death save'
-        : p.kind === 'recharge' ? 'Recharge roll' : 'Reminder'}
+        : p.kind === 'recharge' ? 'Recharge roll' : p.kind === 'effects' ? 'On this turn' : p.kind === 'lair' ? 'Lair action' : 'Reminder'}
         <button className="x right" onClick={() => tool('dismiss_prompt', { id: p.id })}>×</button></div>
       <div className="card-body">{p.text}</div>
       {actions.length > 0 && <div className="row tight">{actions.map((a) => <button key={a.label} className="btn" onClick={a.run}>{a.label}</button>)}</div>}

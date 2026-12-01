@@ -148,6 +148,7 @@ function Difficulty() {
 function NoCombat() {
   const game = useStore((s) => s.game)!;
   const [mons, setMons] = useState<{ name: string; count: number }[]>([]);
+  const [group, setGroup] = useState(game.combat.group_initiative);
   return (
     <div className="narrow">
       <h2>No combat running</h2>
@@ -157,7 +158,9 @@ function NoCombat() {
         {mons.map((m, i) => <span key={i} className="chip">{m.count} × {m.name}
           <button className="x" onClick={() => setMons((x) => x.filter((_, j) => j !== i))}>×</button></span>)}
       </div>
-      <button className="btn on" onClick={() => tool('start_combat', { monsters: mons.map((m) => `${m.count} ${m.name}`) })}>
+      <label className="row"><input type="checkbox" checked={group} onChange={(e) => setGroup(e.target.checked)} />
+        Group initiative: monsters of the same kind act together on one roll</label>
+      <button className="btn on" onClick={() => tool('start_combat', { monsters: mons.map((m) => `${m.count} ${m.name}`), group_initiative: group })}>
         Start combat {Object.keys(game.characters).length ? `with the party (${Object.keys(game.characters).length})` : ''}
       </button>
     </div>

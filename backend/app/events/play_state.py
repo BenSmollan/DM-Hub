@@ -8,7 +8,25 @@ from __future__ import annotations
 
 from .state import reducer
 
-TURN_SCOPED_PROMPTS = {"recharge", "death_save", "turn", "lair"}
+TURN_SCOPED_PROMPTS = {"recharge", "death_save", "turn", "lair", "effects"}
+
+# What a creature's own conditions mean on its turn (2014/2024 agree on these for attack rolls).
+OWN_EFFECTS = {
+    "poisoned": "disadvantage on attack rolls and ability checks",
+    "frightened": "disadvantage on checks and attacks while the source is in sight; can't move closer to it",
+    "blinded": "disadvantage on attack rolls; attacks against it have advantage",
+    "restrained": "speed 0; disadvantage on attacks and Dex saves; attacks against it have advantage",
+    "prone": "disadvantage on attack rolls; standing up costs half its speed",
+    "grappled": "speed 0",
+    "invisible": "advantage on attack rolls; attacks against it have disadvantage",
+    "charmed": "can't attack the charmer",
+    "incapacitated": "no actions or reactions",
+    "stunned": "incapacitated, can't move; fails Str/Dex saves",
+    "paralyzed": "incapacitated, can't move; fails Str/Dex saves; hits within 5 ft are crits",
+    "unconscious": "incapacitated, prone; fails Str/Dex saves; hits within 5 ft are crits",
+    "deafened": "can't hear",
+    "petrified": "incapacitated; resistant to all damage",
+}
 
 
 def init_play_state(s: dict) -> None:
@@ -381,6 +399,9 @@ def _turn_advance(s, p):
             i += step
             if i >= len(full):
                 i, cb["round"] = 0, cb["round"] + 1
+                if any(x.get("lair") for x in cb["combatants"].values() if not x.get("defeated")):
+                    s["prompts"][f"{p.get('_id')}-lair"] = {"id": f"{p.get('_id')}-lair", "kind": "lair", "target": None,
+                                                            "text": f"Round {cb['round']}: lair action on initiative count 20", "data": {}}
             elif i < 0:
                 i, cb["round"] = len(full) - 1, max(1, cb["round"] - 1)
             if full[i] in order:
@@ -420,6 +441,13 @@ def _start_of_turn(s: dict, cid: str, eid) -> None:
     if expired:
         s["prompts"][f"{eid}-exp"] = {"id": f"{eid}-exp", "kind": "turn", "target": cid,
                                       "text": f"{c['name']}: {', '.join(expired)} ended", "data": {}}
+    effects = [f"{x['name']}: {OWN_EFFECTS[x['name']]}" for x in r.get("conditions", []) if x["name"] in OWN_EFFECTS
+               and not (x["name"] == "unconscious" and x.get("source") == "dying")]
+    if r.get("exhaustion"):
+        effects.append(f"exhaustion {r['exhaustion']}")
+    if effects:
+        s["prompts"][f"{eid}-fx"] = {"id": f"{eid}-fx", "kind": "effects", "target": cid,
+                                     "text": f"{c['name']}'s turn — " + "; ".join(effects), "data": {}}
     if c.get("kind") == "pc":
         if r["hp"] == 0 and not r["stable"] and not r["dead"]:
             s["prompts"][f"{eid}-ds"] = {"id": f"{eid}-ds", "kind": "death_save", "target": cid,

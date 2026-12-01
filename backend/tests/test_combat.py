@@ -162,3 +162,17 @@ def test_custom_monster_and_encounter_report(client):
 def test_rules_search_api(client):
     hits = client.get("/api/rules/search", params={"q": "how does grappling work"}).json()
     assert hits[0]["source"].startswith("SRD 5.1") and "grappl" in hits[0]["name"].lower()
+
+
+def test_turn_reminders_for_conditions_and_lair(client):
+    tool(client, "start_combat", monsters=["goblin"])
+    tool(client, "set_initiative", target="goblin", value=10)
+    tool(client, "set_initiative", target="Lia", value=15)
+    tool(client, "set_condition", target="Lia", condition="poisoned")
+    tool(client, "edit_monster", target="goblin", lair=True)
+    tool(client, "next_turn")                                   # Lia's turn: poisoned reminder
+    texts = [p["text"] for p in state(client)["prompts"].values()]
+    assert any("disadvantage on attack rolls" in t for t in texts)
+    tool(client, "next_turn")                                   # goblin
+    tool(client, "next_turn")                                   # wraps to round 2: lair reminder
+    assert any(p["kind"] == "lair" for p in state(client)["prompts"].values())

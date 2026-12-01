@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, connectLive, isTyping, redo, tool, undo } from './lib/api';
-import { micRegistry } from './lib/mic';
+import { micRegistry, openCapture } from './lib/mic';
 import { dismissNotice, notify, useStore } from './lib/store';
 import { LevelMeter, useMics } from './components/common';
 import LivePanel from './panels/Live';
@@ -186,7 +186,59 @@ function CommandBar({ inputRef }: { inputRef: React.RefObject<HTMLInputElement> 
                else if (e.key === 'ArrowDown') { e.preventDefault(); const i = hi - 1; setHi(i); setText(i >= 0 ? history[i] : ''); }
              }} />
       {busy && <span className="spinner" />}
+      <PushToTalk />
     </div>
+  );
+}
+
+/** Hold the mic button (or the ` key) and speak a command; release to run it. */
+function PushToTalk() {
+  const [state, setStateL] = useState<'idle' | 'rec' | 'busy'>('idle');
+  const rec = useRef<{ stop: () => void; chunks: ArrayBuffer[] } | null>(null);
+
+  async function start() {
+    if (rec.current || state === 'busy') return;
+    const chunks: ArrayBuffer[] = [];
+    setStateL('rec');
+    api.post('/api/ptt', { paused: false }).catch(() => {});
+    try {
+      const cap = await openCapture(micRegistry.list()[0]?.cfg.deviceId ?? '', (pcm) => chunks.push(pcm));
+      rec.current = { stop: cap.stop, chunks };
+    } catch (e) {
+      setStateL('idle');
+      notify(`Microphone unavailable: ${(e as Error).message}`, 'error');
+    }
+  }
+  async function stop() {
+    const r = rec.current;
+    if (!r) return;
+    rec.current = null;
+    await new Promise((res) => setTimeout(res, 250)); // keep the tail of the last word
+    r.stop();
+    api.post('/api/ptt', { paused: true }).catch(() => {});
+    setStateL('busy');
+    const total = r.chunks.reduce((n, c) => n + c.byteLength, 0);
+    const buf = new Uint8Array(total);
+    let off = 0;
+    for (const c of r.chunks) { buf.set(new Uint8Array(c), off); off += c.byteLength; }
+    try {
+      const res = await api.post<{ ok: boolean; message: string; heard?: string; groups?: string[] }>('/api/command/voice', buf.buffer);
+      notify(res.heard ? `🎙 “${res.heard}” → ${res.message}` : res.message, res.ok ? 'info' : 'warn', res.groups);
+    } catch (e) { notify(`Voice command failed: ${(e as Error).message}`, 'error'); }
+    setStateL('idle');
+  }
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => { if (e.key === '`' && !e.repeat && !isTyping()) { e.preventDefault(); start(); } };
+    const up = (e: KeyboardEvent) => { if (e.key === '`') { e.preventDefault(); stop(); } };
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); };
+  });
+  return (
+    <button className={`ptt ${state}`} title="Hold to speak a command (or hold the ` key)"
+            onPointerDown={start} onPointerUp={stop} onPointerLeave={() => state === 'rec' && stop()}>
+      {state === 'busy' ? '…' : '🎙'}
+    </button>
   );
 }
 

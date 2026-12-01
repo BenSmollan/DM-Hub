@@ -78,7 +78,40 @@ async def _offline(cp: "Copilot", text: str, actor: str) -> dict | None:
         terms = [x.strip() for x in m.group(1).split(",") if x.strip()]
         g = await cp.execute("add_vocab", {"terms": terms}, actor=actor)
         return {"ok": True, "message": f"Added {len(terms)} word(s).", "groups": [g] if g else []}
-    return None
+    if m := re.fullmatch(r"(?:move|moves|take|send)\s+(?:the\s+)?party\s+(?:to|into|in)\s+(?:the\s+)?(.+)", t):
+        g = await cp.execute("move_party", {"location": m.group(1).strip().title()}, actor=actor)
+        return {"ok": True, "message": f"Party moved to {m.group(1).strip().title()}.", "groups": [g] if g else []}
+    if re.fullmatch(r"(?:next(?: turn)?|next up)", t):
+        g = await cp.execute("next_turn", {}, actor=actor)
+        return {"ok": True, "message": "; ".join(cp.group_summaries(g)) or "Next turn.", "groups": [g] if g else []}
+    return await _offline_events(cp, text, actor)
+
+
+async def _offline_events(cp: "Copilot", text: str, actor: str) -> dict | None:
+    """Reuse the listener's offline rules: the DM said it to the command bar, so it's authoritative."""
+    from .events.play_tools import Ambiguous
+    from .listener.heuristics import Extractor
+    st = cp.log.state
+    dm = next((pid for pid, p in st["people"].items() if p["role"] == "dm"), None)
+    ex = Extractor(st, st["campaign"]["rules_version"])
+    text = re.sub(r"^(?:please\s+)?(?:give)\b", "Give", text.strip())
+    cands, _ = ex.extract([{"id": 0, "text": text, "speaker_id": dm, "speaker_source": "typed"}], [])
+    cands = [c for c in cands if c.confidence >= 0.5 and not c.options]
+    if not cands:
+        return None
+    groups, msgs = [], []
+    for c in cands:
+        try:
+            g = await cp.execute(c.tool, c.params, actor=actor)
+        except Ambiguous as e:
+            return {"ok": False, "message": f"Which one? {', '.join(e.options)}", "groups": groups}
+        except ToolError as e:
+            msgs.append(str(e))
+            continue
+        if g:
+            groups.append(g)
+            msgs += cp.group_summaries(g)
+    return {"ok": bool(groups), "message": "; ".join(msgs) or "No change.", "groups": groups}
 
 
 def _context(cp: "Copilot") -> str:
