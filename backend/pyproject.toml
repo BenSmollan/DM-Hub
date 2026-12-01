@@ -15,12 +15,14 @@ dependencies = [
   "segno>=1.6",
   "cryptography>=42",
   "python-multipart>=0.0.9",
+  "pypdf>=4",
+  "httpx>=0.27",
 ]
 
 [project.optional-dependencies]
 whisper = ["faster-whisper>=1.0"]
 voice = ["resemblyzer>=0.1.4", "webrtcvad-wheels>=2.0"]
-dev = ["pytest>=8", "pytest-asyncio>=0.23", "httpx>=0.27"]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "reportlab>=4"]
 
 [tool.setuptools.packages.find]
 include = ["app*"]

@@ -119,6 +119,20 @@ def create_app(db_url: str | None = None, *, phone: bool | None = None) -> FastA
     async def listener_log():
         return list(cp.listener.log)
 
+    # ---------------------------------------------------------------- character import (review before saving)
+    @app.post("/api/characters/parse")
+    async def parse_character(request: Request):
+        from .importers import DDBImporter, ImportError_, parse_file
+        try:
+            ctype = request.headers.get("content-type", "")
+            if ctype.startswith("application/json"):
+                body = await request.json()
+                return {"ok": True, "sheet": await DDBImporter().fetch(body.get("url", ""), body.get("token") or None)}
+            name = request.headers.get("x-filename", "upload")
+            return {"ok": True, "sheet": parse_file(name, await request.body())}
+        except ImportError_ as e:
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+
     # ---------------------------------------------------------------- rules / SRD / encounters
     @app.get("/api/rules/search")
     async def rules_search(q: str, kind: str | None = None, limit: int = 10):
