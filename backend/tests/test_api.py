@@ -7,7 +7,7 @@ def test_bootstrap_has_seed_campaign(client):
     assert "demo" in b["state"]["campaign"]["name"]
     assert {"dm", "marcus", "priya", "sam"} <= set(b["state"]["people"])
     assert "strahd" not in b["state"]["vocab"] and "saltmere" in b["state"]["vocab"]
-    assert b["status"]["stt_ready"] is False  # no Deepgram key in tests → manual mode, no crash
+    assert b["status"]["stt_provider"] == "whisper" and b["status"]["stt_ready"]  # no Deepgram key → free local Whisper
 
 
 def test_fix_a_name_and_it_sticks(client):

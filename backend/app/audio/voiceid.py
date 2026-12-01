@@ -1,57 +1,148 @@
-"""Optional voice identification using speaker embeddings (resemblyzer, runs locally).
+"""Voice identification with speaker embeddings, fully local.
 
-If the extra isn't installed the app still works: phone mics give ground
-truth, and the DM's "this voice is X" corrections are remembered per stream.
+Model: WeSpeaker ResNet34-LM trained on VoxCeleb (CC-BY-4.0, https://github.com/wenet-e2e/wespeaker),
+run with onnxruntime (~26 MB, downloaded once to data/models/). No PyTorch needed.
+Features: Kaldi-compatible 80-band log-mel filterbank, implemented here in numpy.
+
+If the model can't be loaded the app still works: phone mics give ground truth, and the DM's
+"this voice is X" corrections are remembered per stream.
 """
 from __future__ import annotations
 
 import logging
 import threading
+import urllib.request
+from pathlib import Path
 
 import numpy as np
 
 log = logging.getLogger(__name__)
-MIN_SECONDS = 1.0
+MIN_SECONDS = 0.8
+MODEL_URL = "https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM/resolve/main/voxceleb_resnet34_LM.onnx"
+MODEL_FILE = "wespeaker_voxceleb_resnet34_LM.onnx"
+SR = 16000
 
 
+# ---------------------------------------------------------------------------
+# Kaldi-compatible fbank (matches torchaudio.compliance.kaldi.fbank defaults used by WeSpeaker)
+# ---------------------------------------------------------------------------
+def _mel(f):
+    return 1127.0 * np.log(1.0 + np.asarray(f) / 700.0)
+
+
+_BANKS: dict = {}
+
+
+def _mel_banks(n_mels: int = 80, n_fft: int = 512, low: float = 20.0, high: float = SR / 2) -> np.ndarray:
+    key = (n_mels, n_fft)
+    if key in _BANKS:
+        return _BANKS[key]
+    n_bins = n_fft // 2
+    fft_freqs = np.arange(n_bins) * SR / n_fft
+    mel_low, mel_high = _mel(low), _mel(high)
+    delta = (mel_high - mel_low) / (n_mels + 1)
+    centers = mel_low + delta * np.arange(n_mels + 2)
+    mf = _mel(fft_freqs)
+    banks = np.zeros((n_mels, n_bins + 1), dtype=np.float32)
+    for m in range(n_mels):
+        left, center, right = centers[m], centers[m + 1], centers[m + 2]
+        up = (mf - left) / (center - left)
+        down = (right - mf) / (right - center)
+        banks[m, :n_bins] = np.maximum(0.0, np.minimum(up, down))
+    _BANKS[key] = banks
+    return banks
+
+
+def fbank(pcm16: np.ndarray) -> np.ndarray:
+    """int16 PCM at 16 kHz → (frames, 80) log-mel features with per-utterance mean removed."""
+    x = pcm16.astype(np.float64)  # Kaldi works on the int16 scale
+    flen, fshift, n_fft = 400, 160, 512
+    if len(x) < flen:
+        return np.zeros((0, 80), dtype=np.float32)
+    n = 1 + (len(x) - flen) // fshift
+    idx = np.arange(flen)[None, :] + fshift * np.arange(n)[:, None]
+    frames = x[idx]
+    frames = frames - frames.mean(axis=1, keepdims=True)                      # remove DC offset
+    frames = np.concatenate([frames[:, :1] - 0.97 * frames[:, :1],            # pre-emphasis (Kaldi style)
+                             frames[:, 1:] - 0.97 * frames[:, :-1]], axis=1)
+    window = (0.5 - 0.5 * np.cos(2 * np.pi * np.arange(flen) / (flen - 1))) ** 0.85  # Povey window
+    spec = np.abs(np.fft.rfft(frames * window, n=n_fft)) ** 2                  # power spectrum
+    mel = spec @ _mel_banks(80, n_fft).T
+    feats = np.log(np.maximum(mel, np.finfo(np.float64).eps)).astype(np.float32)
+    return feats - feats.mean(axis=0, keepdims=True)                           # CMN
+
+
+# ---------------------------------------------------------------------------
 class VoiceID:
-    def __init__(self):
-        self._encoder = None
-        self._lock = threading.Lock()
-        self.reason = ""
+    def __init__(self, model_dir: Path | None = None):
         from ..config import env
+        self.model_path = (model_dir or env.data_dir / "models") / MODEL_FILE
+        self._session = None
+        self._lock = threading.Lock()
+        self.profiles: dict[str, np.ndarray] = {}  # person_id -> L2-normalised centroid
+        self.reason = ""
         if not env.voice_id:
             self.available, self.reason = False, "Voice matching turned off (DMC_VOICE_ID=0)"
-            self.profiles = {}
             return
         try:
-            import resemblyzer  # noqa: F401
+            import onnxruntime  # noqa: F401
             self.available = True
-        except Exception as e:  # ImportError, or torch failing to load
+        except Exception as e:
             self.available = False
-            self.reason = f"Voice matching disabled: install the 'voice' extra ({type(e).__name__})"
-        self.profiles: dict[str, np.ndarray] = {}  # person_id -> L2-normalised centroid
+            self.reason = f"Voice matching needs onnxruntime ({type(e).__name__})"
 
-    def _enc(self):
+    def _sess(self):
         with self._lock:
-            if self._encoder is None:
-                from resemblyzer import VoiceEncoder
-                self._encoder = VoiceEncoder("cpu", verbose=False)
-            return self._encoder
+            if self._session is None:
+                import onnxruntime as ort
+                if not self.model_path.exists():
+                    self.model_path.parent.mkdir(parents=True, exist_ok=True)
+                    tmp = self.model_path.with_suffix(".part")
+                    log.info("downloading speaker model (26 MB) to %s", self.model_path)
+                    urllib.request.urlretrieve(MODEL_URL, tmp)
+                    tmp.rename(self.model_path)
+                opts = ort.SessionOptions()
+                opts.intra_op_num_threads = 2
+                self._session = ort.InferenceSession(str(self.model_path), opts, providers=["CPUExecutionProvider"])
+            return self._session
 
-    def embed(self, pcm16: np.ndarray, sr: int = 16000) -> np.ndarray | None:
+    def warm(self) -> None:
+        try:
+            self._sess()
+        except Exception as e:
+            self.available = False
+            self.reason = f"Couldn't load the speaker model ({type(e).__name__}: {e}); retry by restarting with internet"
+            log.warning("voice model unavailable: %s", e)
+
+    @staticmethod
+    def _trim_silence(pcm16: np.ndarray) -> np.ndarray:
+        """Drop quiet 30 ms frames so pauses don't dilute the voice print."""
+        f = 480
+        n = len(pcm16) // f
+        if n < 3:
+            return pcm16
+        fr = pcm16[: n * f].astype(np.float32).reshape(n, f)
+        rms = np.sqrt((fr ** 2).mean(axis=1))
+        keep = rms > max(200.0, 0.15 * np.percentile(rms, 90))
+        return fr[keep].reshape(-1).astype(np.int16)  # all quiet → empty → no voice print
+
+    def embed(self, pcm16: np.ndarray, sr: int = SR) -> np.ndarray | None:
         """Blocking; call via asyncio.to_thread. Returns None for too-short/silent audio."""
         if not self.available or len(pcm16) < sr * MIN_SECONDS:
             return None
-        from resemblyzer import preprocess_wav
-        wav = preprocess_wav(pcm16.astype(np.float32) / 32768.0, source_sr=sr)
-        if len(wav) < sr * MIN_SECONDS * 0.6:
+        speech = self._trim_silence(pcm16)
+        if len(speech) < sr * MIN_SECONDS * 0.6:
             return None
-        return self._enc().embed_utterance(wav).astype(np.float32)
+        feats = fbank(speech)
+        if len(feats) < 50:
+            return None
+        emb = self._sess().run(None, {"feats": feats[None, :, :]})[0][0].astype(np.float32)
+        return emb / (np.linalg.norm(emb) + 1e-9)
 
     def set_samples(self, samples: dict[str, list[np.ndarray]]) -> None:
         profiles = {}
         for pid, embs in samples.items():
+            embs = [e for e in embs if e is not None and e.shape == (256,)]   # ignore voice prints from older models
             if embs:
                 c = np.mean(np.stack(embs), axis=0)
                 profiles[pid] = c / (np.linalg.norm(c) + 1e-9)
@@ -64,6 +155,6 @@ class VoiceID:
         scores = sorted(((float(np.dot(emb, c)), pid) for pid, c in self.profiles.items()), reverse=True)
         best, pid = scores[0]
         margin = best - scores[1][0] if len(scores) > 1 else 1.0
-        if best >= threshold and margin >= 0.04:
+        if best >= threshold and margin >= 0.08:
             return pid, best
         return None, best

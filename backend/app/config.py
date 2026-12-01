@@ -52,7 +52,7 @@ env = Env()
 # Runtime settings the DM can edit in the UI. Values are JSON-serialisable.
 RUNTIME_DEFAULTS: dict = {
     # Speech-to-text
-    "stt_provider": "deepgram",          # deepgram | whisper | mock
+    "stt_provider": "auto",              # auto | deepgram | whisper | mock
     "stt_model": "nova-3",
     "stt_language": "en",
     "whisper_model": "small.en",
@@ -75,7 +75,7 @@ RUNTIME_DEFAULTS: dict = {
         "claude-opus-5-5": [4.00, 20.00, 0.20, 5.00],
     },
     # Voice identification
-    "voice_match_threshold": 0.75,
+    "voice_match_threshold": 0.45,
     # Listener (Phase 2)
     "listener_mode": "auto",             # auto (Claude if a key is set, else offline rules) | rules | off
     "auto_apply_confidence": 0.85,       # at or above: apply automatically with Undo; below: "Apply?" card

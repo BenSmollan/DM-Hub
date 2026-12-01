@@ -301,7 +301,14 @@ function Providers() {
           {Object.entries(providers).map(([id, p]) => <option key={id} value={id}>{p.label}</option>)}
         </select>
         {status && !status.stt_ready && <span className="pill warn">Set DEEPGRAM_API_KEY in .env</span>}
+        {settings.stt_provider === 'auto' && status && <span className="muted small">using {status.stt_label}</span>}
       </div>
+      <p className="muted small">
+        <b>Free:</b> local Whisper runs on this laptop and costs nothing; nothing leaves the laptop. It doesn't separate
+        speakers by itself, so enrol everyone's voice (People &amp; voices) or use phone mics.
+        <b> Paid:</b> Deepgram is more accurate on noisy tables and separates speakers; roughly $0.45 per hour of actual
+        speech (silence is never sent), and new accounts usually get free credit. Change the price below if theirs differs.
+      </p>
       {settings.stt_provider === 'deepgram' && (
         <div className="row"><label>Model</label>
           <select value={settings.stt_model} onChange={(e) => saveSettings({ stt_model: e.target.value })}>

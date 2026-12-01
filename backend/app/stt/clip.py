@@ -23,7 +23,8 @@ def to_wav(pcm: bytes) -> bytes:
 
 async def transcribe_clip(pcm: bytes, settings: dict, vocab: list[str]) -> tuple[str, str]:
     """Returns (text, provider)."""
-    provider = settings["stt_provider"]
+    from . import effective_provider
+    provider = effective_provider(settings)
     if provider == "deepgram":
         if not env.deepgram_api_key:
             raise STTUnavailable("DEEPGRAM_API_KEY is not set")

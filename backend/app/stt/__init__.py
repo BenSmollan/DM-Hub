@@ -4,14 +4,22 @@ from ..config import env
 from .base import STTBackend, STTResult, STTUnavailable
 
 PROVIDERS = {
+    "auto": {"label": "Automatic (Deepgram with a key, otherwise free local Whisper)", "cloud": False, "destination": ""},
     "deepgram": {"label": "Deepgram Nova (cloud, diarization)", "cloud": True, "destination": "Deepgram (api.deepgram.com)"},
     "whisper": {"label": "faster-whisper (local, offline)", "cloud": False, "destination": "this laptop"},
     "mock": {"label": "Mock (scripted, for testing)", "cloud": False, "destination": "nowhere"},
 }
 
 
+def effective_provider(settings: dict) -> str:
+    p = settings.get("stt_provider", "auto")
+    if p == "auto":
+        return "deepgram" if env.deepgram_api_key else "whisper"
+    return p
+
+
 def make_backend(settings: dict, vocab: list[str]) -> STTBackend:
-    provider = settings["stt_provider"]
+    provider = effective_provider(settings)
     common = {"vocab": vocab, "language": settings.get("stt_language", "en")}
     if provider == "deepgram":
         from .deepgram import DeepgramSTT
@@ -25,4 +33,4 @@ def make_backend(settings: dict, vocab: list[str]) -> STTBackend:
     raise STTUnavailable(f"Unknown STT provider '{provider}'")
 
 
-__all__ = ["STTBackend", "STTResult", "STTUnavailable", "make_backend", "PROVIDERS"]
+__all__ = ["STTBackend", "STTResult", "STTUnavailable", "make_backend", "effective_provider", "PROVIDERS"]

@@ -24,10 +24,11 @@ from .events.log import EventLog, NewEvent, undone_groups
 from .events.tools import TOOLS, ToolContext, ToolError, apply_replacements
 from .models import Campaign, GameSession, Setting, TranscriptLine, Usage, VoiceSample, utcnow
 from .realtime import Hub
-from .stt import PROVIDERS, STTResult, make_backend
+from .stt import PROVIDERS, STTResult, effective_provider, make_backend
 from .stt.base import SAMPLE_RATE
 
 log = logging.getLogger(__name__)
+VOICE_MODEL_TAG = "@wespeaker34"  # voice prints from other models are ignored
 
 
 def _iso(dt: datetime | None) -> str | None:
@@ -70,8 +71,12 @@ class Copilot:
         self.listener = Listener(self)
         from .adventure.service import Adventures
         self.adventures = Adventures(self)
-        if self.voice.available:  # warm the encoder so the first line isn't slow
-            asyncio.get_running_loop().run_in_executor(None, self.voice._enc)
+        if self.voice.available:  # download (first run) and load the speaker model in the background
+            async def _warm():
+                await asyncio.to_thread(self.voice.warm)
+                self._refresh_voice_profiles()
+                self.status_changed()
+            asyncio.get_running_loop().create_task(_warm())
 
     async def stop(self) -> None:
         if self.audio:
@@ -300,7 +305,7 @@ class Copilot:
         command = ch.info.kind == "room" and self.in_ptt(time.time(), max(0.0, t1 - t0))
         await self.ingest_line(text=r.text.strip(), channel=ch.info.id, epoch=epoch, diar_label=r.speaker,
                                person_id=pid, speaker_source="command" if command else src, speaker_conf=conf,
-                               t_start=t0, t_end=t1, confidence=r.confidence, provider=self.settings()["stt_provider"],
+                               t_start=t0, t_end=t1, confidence=r.confidence, provider=effective_provider(self.settings()),
                                embedding=emb, listen=not command)
         self.hub.send("interim", {"channel": ch.info.id, "text": "", "diar_label": r.speaker})
 
@@ -348,7 +353,7 @@ class Copilot:
         samples: dict[str, list[np.ndarray]] = {}
         with session_scope() as s:
             for vs in s.scalars(select(VoiceSample).where(VoiceSample.campaign_id == self.campaign_id)):
-                if vs.person_id in people and (vs.group_id or "") not in undone:
+                if vs.person_id in people and (vs.group_id or "") not in undone and vs.source.endswith(VOICE_MODEL_TAG):
                     samples.setdefault(vs.person_id, []).append(np.frombuffer(vs.embedding, dtype=np.float32))
         self.voice.set_samples(samples)
         self._voice_counts = {pid: len(v) for pid, v in samples.items()}
@@ -358,7 +363,7 @@ class Copilot:
         with session_scope() as s:
             for e in evs:
                 if e.type == "line_speaker_set" and e.payload["person_id"] and e.payload["line_id"] in self.line_emb:
-                    s.add(VoiceSample(campaign_id=self.campaign_id, person_id=e.payload["person_id"], source="correction",
+                    s.add(VoiceSample(campaign_id=self.campaign_id, person_id=e.payload["person_id"], source="correction" + VOICE_MODEL_TAG,
                                       embedding=self.line_emb[e.payload["line_id"]].tobytes(), group_id=gid))
                     added += 1
         if added:
@@ -375,7 +380,7 @@ class Copilot:
             return {"ok": False, "message": "Couldn't hear enough speech. Read the whole phrase, a little closer to the mic.",
                     "samples": self._voice_counts.get(person_id, 0)}
         with session_scope() as s:
-            s.add(VoiceSample(campaign_id=self.campaign_id, person_id=person_id, embedding=emb.tobytes(), source="enroll"))
+            s.add(VoiceSample(campaign_id=self.campaign_id, person_id=person_id, embedding=emb.tobytes(), source="enroll" + VOICE_MODEL_TAG))
         self._refresh_voice_profiles()
         self.hub.send("voices", self.voice_summary())
         return {"ok": True, "message": "Voice saved.", "samples": self._voice_counts.get(person_id, 0)}
@@ -397,11 +402,12 @@ class Copilot:
 
     def status(self) -> dict:
         s = self.settings()
-        prov = PROVIDERS[s["stt_provider"]]
+        eff = effective_provider(s)
+        prov = PROVIDERS[eff]
         return {
             "listening": not self.audio.paused, "pause_reason": self.audio.pause_reason,
-            "stt_provider": s["stt_provider"], "stt_label": prov["label"],
-            "stt_ready": s["stt_provider"] != "deepgram" or bool(env.deepgram_api_key),
+            "stt_provider": eff, "stt_setting": s["stt_provider"], "stt_label": prov["label"],
+            "stt_ready": eff != "deepgram" or bool(env.deepgram_api_key),
             "llm_ready": bool(env.anthropic_api_key),
             "channels": self.audio.describe(),
             "cost": {"session_usd": round(self.session_cost, 4), "cap_usd": s["spend_cap_usd"]},
@@ -436,7 +442,7 @@ class Copilot:
         self._check_cap()
 
     def bill_stt(self, seconds: float) -> None:
-        provider = self.settings()["stt_provider"]
+        provider = effective_provider(self.settings())
         cost = seconds / 60 * self.settings()["stt_rate_per_min"] if PROVIDERS[provider]["cloud"] else 0.0
         self._add_usage("stt", provider, {"seconds": round(seconds, 2)}, cost)
 
@@ -480,7 +486,7 @@ class Copilot:
     # ------------------------------------------------------------------ privacy / data
     def privacy(self) -> list[dict]:
         s = self.settings()
-        prov = PROVIDERS[s["stt_provider"]]
+        prov = PROVIDERS[effective_provider(s)]
         return [
             {"what": "Microphone audio (speech only, silence is never sent)", "goes_to": prov["destination"],
              "leaves_laptop": prov["cloud"]},
