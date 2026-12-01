@@ -107,6 +107,12 @@ class Adventures:
                 for r in found["extras"]:
                     llm.merge(nodes, r)
             self._save(aid, nodes)
+            from ..maps import pins_from_areas, room_keys
+            saved = self.nodes(aid)
+            keys = room_keys(saved)
+            pin_events = [NewEvent("map_pin_upsert", {"map_id": f"a{aid}-n{n['id']}", "pin": pin}, "")
+                          for n in saved if n["kind"] == "map" and n["data"].get("areas")
+                          for pin in pins_from_areas(f"a{aid}-n{n['id']}", n["data"]["areas"], keys)]
             title = next((n.title for n in nodes if n.kind == "chapter" and n.page_start == 1), None)
             self._update(aid, status="ready", progress=1.0, pages=pages, used_llm=used_llm,
                          message=f"{sum(n.kind in NAV_KINDS for n in nodes)} places, "
@@ -120,7 +126,7 @@ class Adventures:
                     for sbd in (complete_statblock({**n.data["statblock"], "name": n.title, "origin": "book",
                                                     "source": f"{title or 'adventure'} p{n.page_start}"}, "book")
                                 for n in nodes if n.kind == "statblock" and n.data.get("statblock") and n.title != "Stat block")]
-            evs = [NewEvent("adventure_activate", {"id": aid}, f"Adventure ready: {title or aid}")] + vocab + book
+            evs = [NewEvent("adventure_activate", {"id": aid}, f"Adventure ready: {title or aid}")] + vocab + book + pin_events
             if vocab:
                 evs[0].summary += f" ({len(vocab)} names added to the vocabulary)"
             self.cp.log_append(evs, actor="system", tool="adventure_import")
@@ -128,7 +134,7 @@ class Adventures:
             log.exception("adventure ingest failed")
             self._update(aid, status="error", message=str(e)[:290])
 
-    def _save(self, aid: int, nodes) -> None:
+    def _save(self, aid: int, nodes) -> list[int]:
         with session_scope() as s:
             ids: list[int] = []
             for i, n in enumerate(nodes):
@@ -144,6 +150,7 @@ class Adventures:
                 if "links" in data:
                     data["links"] = [ids[j] for j in data["links"]]
                 s.get(AdventureNode, ids[i]).data = data
+        return ids
 
     # ---------------------------------------------------------------- reading
     @staticmethod

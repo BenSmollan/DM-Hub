@@ -204,6 +204,59 @@ def create_app(db_url: str | None = None, *, phone: bool | None = None) -> FastA
             raise HTTPException(404, "Not found")
         return FileResponse(f)
 
+    # ---------------------------------------------------------------- maps (Phase 5)
+    @app.get("/api/maps")
+    async def list_maps():
+        return cp.maps.list()
+
+    @app.get("/api/maps/{mid}/image")
+    async def map_image(mid: str):
+        try:
+            return FileResponse(cp.maps.image(mid), headers={"Cache-Control": "no-cache"})
+        except FileNotFoundError:
+            raise HTTPException(404, "No such map")
+
+    @app.post("/api/maps")
+    async def upload_map(request: Request):
+        try:
+            mid = await asyncio.to_thread(cp.maps.upload, await request.body(), request.headers.get("x-title", ""))
+        except Exception as e:
+            raise HTTPException(400, f"Not an image ({type(e).__name__})")
+        return {"ok": True, "id": mid}
+
+    @app.post("/api/maps/{mid}/edit")
+    async def edit_map(mid: str, body: dict):
+        try:
+            name = await asyncio.to_thread(cp.maps.derive, mid, body.get("crop"), int(body.get("rotate", 0)))
+        except (FileNotFoundError, ValueError) as e:
+            raise HTTPException(400, str(e))
+        from .events.log import NewEvent
+        gid = cp.log_append([NewEvent("map_update", {"map_id": mid, "fields": {"image": name}},
+                                      "Map image " + ("cropped" if body.get("crop") else "rotated"))], actor="dm", tool="edit_map")
+        return {"ok": True, "group_id": gid}
+
+    @app.post("/api/maps/{mid}/autopin")
+    async def autopin(mid: str):
+        """Re-create pins from Claude's reading of this map (or lay out unplaced room pins for dragging)."""
+        from .events.log import NewEvent
+        from .maps import pins_from_areas, room_keys
+        info = next((m for m in cp.maps.list() if m["id"] == mid), None)
+        if not info:
+            raise HTTPException(404, "No such map")
+        nodes = cp.adventures.nodes(info["adventure_id"]) if info["adventure_id"] else []
+        if info["areas"]:
+            pins = pins_from_areas(mid, info["areas"], room_keys(nodes))
+        else:  # no reading: a tray of room pins down the left edge, to drag into place
+            rooms = [n for n in nodes if n["kind"] == "room" and not n.get("hidden")]
+            pins = [{"id": f"tray{n['id']}", "x": 3.0, "y": min(97.0, 4 + i * 6), "label": n["title"][:24], "kind": "room",
+                     "node_id": n["id"], "revealed": False, "auto": True} for i, n in enumerate(rooms)]
+        if not pins:
+            raise HTTPException(400, "No labelled areas or rooms to pin")
+        gid = cp.log_append([NewEvent("map_pin_upsert", {"map_id": mid, "pin": p}, "") for p in pins][:-1] +
+                            [NewEvent("map_pin_upsert", {"map_id": mid, "pin": pins[-1]}, f"Placed {len(pins)} room pins")],
+                            actor="dm", tool="autopin")
+        return {"ok": True, "group_id": gid, "pins": len(pins)}
+
     @app.get("/api/encounters")
     async def encounters():
         return cp.adventures.encounters()

@@ -341,3 +341,29 @@ button.chip { cursor: pointer; }
 .enc-list { display: flex; flex-direction: column; gap: 6px; margin: 12px 0 20px; }
 .enc-item { background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
 .enc-item.visited { opacity: .7; }
+
+/* maps (Phase 5) */
+.mapview { display: grid; grid-template-columns: 280px 1fr; gap: 12px; height: 100%; min-height: 0; }
+.map-side { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
+.map-side h4 { margin: 8px 0 0; }
+.map-side label.small:not(.row) { display: flex; flex-direction: column; gap: 2px; color: var(--muted); }
+.map-side label.row { flex-wrap: nowrap; color: var(--muted); }
+.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.pin-edit { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--accent); border-radius: 8px; padding: 8px; }
+.map-stage { position: relative; overflow: hidden; background: #0b0c10; border: 1px solid var(--line); border-radius: var(--radius); touch-action: none; }
+.zoom { position: absolute; z-index: 5; top: 8px; right: 8px; display: flex; gap: 4px; align-items: center; background: #0b0c10cc; padding: 4px; border-radius: 8px; }
+.map-canvas { transform-origin: 0 0; width: 100%; padding: 12px; }
+.map-wrap { position: relative; width: 100%; user-select: none; }
+.map-wrap img { width: 100%; display: block; border-radius: 4px; pointer-events: none; }
+.map-wrap.mode-pin, .map-wrap.mode-party, .map-wrap.mode-crop { cursor: crosshair; }
+.map-wrap.mode-select { cursor: grab; }
+.grid { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.pin { position: absolute; transform: translate(-11px, -50%); display: flex; align-items: center; gap: 4px; cursor: pointer; z-index: 2; }
+.pin .dot { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%;
+  background: var(--c); color: #111; font-size: 12px; box-shadow: 0 0 0 2px #000a, 0 2px 6px #000a; }
+.pin .pin-label { background: #000c; color: #fff; font-size: 12px; padding: 1px 6px; border-radius: 4px; white-space: nowrap; }
+.pin.sel .dot { box-shadow: 0 0 0 3px #fff, 0 2px 6px #000a; }
+.pin.here .dot { box-shadow: 0 0 0 4px var(--ok), 0 0 12px var(--ok); }
+.party-marker { position: absolute; transform: translate(-50%, -120%); font-size: 30px; z-index: 3; filter: drop-shadow(0 2px 3px #000); pointer-events: none; animation: bob 1.6s ease-in-out infinite; }
+@keyframes bob { 50% { transform: translate(-50%, -135%); } }
+.crop-box { position: absolute; border: 2px dashed var(--accent); background: #f2c14e22; pointer-events: none; }

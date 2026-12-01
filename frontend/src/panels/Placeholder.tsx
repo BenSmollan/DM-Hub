@@ -1,5 +1,4 @@
 const PLANNED: Record<string, { phase: number; what: string }> = {
-  map: { phase: 5, what: 'Maps pulled from your adventure PDF with pins, a party marker that follows the narration, and DM-only layers.' },
   world: { phase: 6, what: 'An auto-built wiki of every NPC and place the party has met, with secrets and voice notes.' },
   gen: { phase: 6, what: 'One-keystroke names, shops, taverns, loot and rumours, seeded from the current location.' },
 };

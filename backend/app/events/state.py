@@ -37,6 +37,8 @@ def new_state() -> dict:
         "adventure": {"active": None, "scene": None, "scene_title": "", "visited": [], "edits": {}},
         # Phase 4
         "bestiary": {},
+        # Phase 5
+        "maps": {},
     }
 
 

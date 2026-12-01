@@ -573,3 +573,33 @@ def _statblock_upsert(s, p):
 @reducer("statblock_remove")
 def _statblock_remove(s, p):
     s.setdefault("bestiary", {}).pop(p["key"], None)
+
+
+# ---------------------------------------------------------------------------
+# Maps (Phase 5): pins, grid, party marker per map
+# ---------------------------------------------------------------------------
+def _map(s: dict, mid: str) -> dict:
+    return s.setdefault("maps", {}).setdefault(mid, {"pins": {}, "grid": {"on": False, "size": 4, "dx": 0, "dy": 0, "feet": 5},
+                                                     "party": None, "image": None, "rotate": 0})
+
+
+@reducer("map_pin_upsert")
+def _map_pin_upsert(s, p):
+    m = _map(s, p["map_id"])
+    pin = p["pin"]
+    m["pins"][pin["id"]] = {**m["pins"].get(pin["id"], {}), **pin}
+
+
+@reducer("map_pin_remove")
+def _map_pin_remove(s, p):
+    _map(s, p["map_id"])["pins"].pop(p["pin_id"], None)
+
+
+@reducer("map_update")
+def _map_update(s, p):
+    m = _map(s, p["map_id"])
+    for k, v in p["fields"].items():
+        if k == "grid":
+            m["grid"] = {**m["grid"], **v}
+        else:
+            m[k] = v

@@ -12,6 +12,7 @@ import CombatPanel from './panels/Combat';
 import PartyPanel from './panels/Party';
 import RulesPanel from './panels/Rules';
 import AdventurePanel from './panels/Adventure';
+import MapPanel from './panels/Map';
 
 const TABS = [
   { id: 'live', label: 'Live' },
@@ -81,6 +82,7 @@ export default function App() {
           tab === 'party' ? <PartyPanel /> :
           tab === 'rules' ? <RulesPanel /> :
           tab === 'adventure' ? <AdventurePanel /> :
+          tab === 'map' ? <MapPanel /> :
           <Placeholder tab={tab} />}
       </main>
       <Toasts />

@@ -197,6 +197,11 @@ def test_full_ingest_with_claude(client, monkeypatch, tmp_path):
     assert vespera["data"]["secret"] == "she is Old Mag's daughter"
     assert any(n["kind"] == "item" and n["title"] == "Cracked Bell" for n in nodes)
     assert sum(1 for n in nodes if n["kind"] == "hook" and n["title"] == "Lost Bell") == 1
+    # Claude's map areas became pins, linked to the matching keyed room
+    st = client.get("/api/state").json()
+    pins = st["maps"][f"a{aid}-n{maps[0]['id']}"]["pins"]
+    nave = next(n for n in nodes if n["title"] == "1. Flooded Nave")
+    assert [(p["label"], p["node_id"], p["x"]) for p in pins.values()] == [("1 Flooded Nave", nave["id"], 20.0)]
 
 
 def test_reprocess(client, adventure):

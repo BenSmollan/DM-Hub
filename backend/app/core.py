@@ -71,6 +71,8 @@ class Copilot:
         self.listener = Listener(self)
         from .adventure.service import Adventures
         self.adventures = Adventures(self)
+        from .maps import Maps
+        self.maps = Maps(self)
         if self.voice.available:  # download (first run) and load the speaker model in the background
             async def _warm():
                 await asyncio.to_thread(self.voice.warm)

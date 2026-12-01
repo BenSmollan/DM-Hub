@@ -996,3 +996,80 @@ def start_encounter(ctx: ToolContext, p: StartEncounter) -> list[NewEvent]:
                                            "data": {"node_id": node["id"]}}, ""))
     evs[0].summary = f"Encounter started: {node['title']} (" + ", ".join(f"{m.get('count', 1)} × {m['name']}" for m in monsters) + ")"
     return evs
+
+
+# ---------------------------------------------------------------------------
+# Phase 5: maps
+# ---------------------------------------------------------------------------
+PIN_KINDS = Literal["room", "trap", "secret", "monster", "treasure", "npc", "door", "note"]
+
+
+class PinUpsert(BaseModel):
+    map_id: str
+    pin_id: Optional[str] = Field(None, description="Existing pin to edit; omit to create")
+    x: Optional[float] = Field(None, ge=0, le=100, description="Percent of map width")
+    y: Optional[float] = Field(None, ge=0, le=100, description="Percent of map height")
+    label: Optional[str] = None
+    kind: Optional[PIN_KINDS] = None
+    color: Optional[str] = None
+    node_id: Optional[int] = Field(None, description="Linked adventure entry")
+    revealed: Optional[bool] = Field(None, description="The players know about it")
+    note: Optional[str] = None
+
+
+@tool("pin_map", "Add or edit a pin on a map (position in percent, label, kind, colour, linked adventure entry).", PinUpsert)
+def pin_map(ctx: ToolContext, p: PinUpsert) -> list[NewEvent]:
+    fields = p.model_dump(exclude_none=True, exclude={"map_id", "pin_id"})
+    existing = (ctx.state.get("maps", {}).get(p.map_id, {}).get("pins") or {}).get(p.pin_id or "")
+    if p.pin_id and not existing:
+        raise ToolError("No such pin")
+    if not existing and (p.x is None or p.y is None):
+        raise ToolError("A new pin needs a position")
+    pin = {"id": p.pin_id or short_id(), **({"kind": "note", "label": "", "revealed": False} if not existing else {}), **fields}
+    label = pin.get("label") or (existing or {}).get("label") or pin.get("kind", "pin")
+    what = "Moved" if existing and set(fields) <= {"x", "y"} else "Updated" if existing else "Added"
+    return [NewEvent("map_pin_upsert", {"map_id": p.map_id, "pin": pin}, f"{what} map pin “{label}”")]
+
+
+class PinRemove(BaseModel):
+    map_id: str
+    pin_id: str
+
+
+@tool("remove_pin", "Remove a pin from a map.", PinRemove)
+def remove_pin(ctx: ToolContext, p: PinRemove) -> list[NewEvent]:
+    pin = (ctx.state.get("maps", {}).get(p.map_id, {}).get("pins") or {}).get(p.pin_id)
+    if not pin:
+        return []
+    return [NewEvent("map_pin_remove", {"map_id": p.map_id, "pin_id": p.pin_id}, f"Removed map pin “{pin.get('label') or pin['kind']}”")]
+
+
+class MapUpdate(BaseModel):
+    map_id: str
+    grid_on: Optional[bool] = None
+    grid_size: Optional[float] = Field(None, gt=0, description="Grid square size in percent of map width")
+    grid_dx: Optional[float] = None
+    grid_dy: Optional[float] = None
+    grid_feet: Optional[int] = None
+    party_x: Optional[float] = Field(None, ge=0, le=100)
+    party_y: Optional[float] = Field(None, ge=0, le=100)
+    clear_party: bool = False
+    title: Optional[str] = None
+
+
+@tool("update_map", "Map settings: grid overlay, party marker position, title.", MapUpdate)
+def update_map(ctx: ToolContext, p: MapUpdate) -> list[NewEvent]:
+    fields: dict = {}
+    grid = {k.removeprefix("grid_"): v for k, v in p.model_dump(exclude_none=True).items() if k.startswith("grid_")}
+    if grid:
+        fields["grid"] = grid
+    if p.party_x is not None and p.party_y is not None:
+        fields["party"] = {"x": p.party_x, "y": p.party_y}
+    if p.clear_party:
+        fields["party"] = None
+    if p.title:
+        fields["title"] = p.title
+    if not fields:
+        return []
+    what = "party marker moved" if "party" in fields else "grid" if "grid" in fields else ", ".join(fields)
+    return [NewEvent("map_update", {"map_id": p.map_id, "fields": fields}, f"Map: {what}")]
