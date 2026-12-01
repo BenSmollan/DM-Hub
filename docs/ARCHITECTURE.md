@@ -34,7 +34,7 @@ dm-copilot/
 │       │   └── tools.py             typed tools (pydantic) + JSON schemas for Claude
 │       ├── audio/
 │       │   ├── pipeline.py          channels, silence gate, buffering, reconnect, time mapping
-│       │   └── voiceid.py           optional local speaker embeddings (resemblyzer)
+│       │   └── voiceid.py           local speaker embeddings (WeSpeaker ONNX + numpy fbank)
 │       ├── stt/                     pluggable STT: base, deepgram, whisper_local, mock
 │       ├── command.py               command bar (Claude tool use + offline parser)
 │       ├── phone.py                 phone-as-mic HTTPS mini-server, tokens, QR
@@ -140,7 +140,7 @@ Order of evidence for each final line:
    (threshold + margin over the runner-up), otherwise the line stays **Unknown**: the copilot asks rather than guesses.
 4. Otherwise **Unknown**; the DM can relabel, which adds a voice sample.
 
-Measured on real read speech (LibriSpeech, 5 speakers, one 8 s enrolment each): 72% identified / 28% unknown /
+Measured on real read speech (LibriSpeech, 8 speakers, one 8 s enrolment each, threshold 0.45): 93% identified / 7% unknown / **0% wrong** on 3 s clips; 81% / 19% / 0% on 1.5 s clips. (The earlier resemblyzer model managed 72–86% on 5 speakers.) A noisy table with crosstalk will do worse; the listener relies on *what* was said first and *who* said it second.
 **0% wrong** on 2 s clips; 86% / 14% / 0% on 4 s clips. A noisy table with crosstalk will do worse; Phase 2's listener
 relies on *what* was said first and *who* said it second.
 
@@ -151,7 +151,7 @@ relies on *what* was said first and *who* said it second.
   faster-whisper (`small.en` default; no diarization).
 * **LLM defaults:** `claude-haiku-5-5` for the live loop and command bar, `claude-opus-5-5` for heavy jobs. Both
   editable in Settings. System prompts and tool definitions are marked for prompt caching.
-* **Voice ID:** resemblyzer (local, CPU) as an optional extra because it pulls in PyTorch.
+* **Voice ID:** WeSpeaker ResNet34 (CC-BY-4.0) via onnxruntime, downloaded once (26 MB); no PyTorch.
 * **Phone mics** need HTTPS for microphone access, so a self-signed certificate is generated on first run and served
   on port 8443 (LAN). The DM's app itself stays on localhost.
 * **One active campaign** at a time in Phase 1 (campaign switching UI comes with character import in Phase 2).

@@ -16,45 +16,32 @@ Players never see it. It never speaks aloud.
 > Encounter balancing from the book (Phase 4), map pins (Phase 5) and recaps/wiki (Phase 6) are next
 > (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)).
 
-## Quick start
+## Install (Mac)
 
-Requirements: Python 3.11+, Node 20+, Chrome/Edge/Firefox on the laptop.
+1. Download the project once: in Terminal, `git clone https://github.com/BenSmollan/DM-Hub.git` (or use GitHub's
+   *Code → Download ZIP* and unzip it). You need [Node.js](https://nodejs.org) (LTS) installed.
+2. In Finder, open the `DM-Hub` folder and **double-click `Install DM Copilot.command`**. (If macOS says it can't
+   be opened, right-click it → *Open* → *Open*.) It sets everything up — its own Python 3.12, the speech and voice
+   models, the app's screens — and puts **DM Copilot** in your Applications folder. This is the only time you
+   need Terminal.
+3. Open **DM Copilot** from Applications or Launchpad. To keep it in the Dock: right-click its Dock icon →
+   *Options → Keep in Dock*.
 
-```bash
-./dev.sh
-```
+Each time it starts it quietly downloads the latest version from GitHub (your data and keys are never touched),
+starts in the background and opens its own window. Close the window and click the Dock icon to bring it back;
+quit DM Copilot (⌘Q on its Dock icon) to stop it. Problems are logged to `~/Library/Logs/DM Copilot.log`.
 
-Then open **http://localhost:5173**. The first run creates a virtualenv, installs packages, creates `.env` from
-`.env.example` and loads a demo campaign (*The Sunken Chapel*), so you can try it immediately.
-
-Single-process mode (builds the UI, serves everything from http://localhost:8000):
-
-```bash
-make start
-```
+The app runs on http://localhost:8765. Developers can still run `./dev.sh` (hot reload on :5173).
 
 ## API keys (`.env`)
 
 | Key | Used for | Without it |
 |---|---|---|
-| `DEEPGRAM_API_KEY` | Default speech-to-text: streaming, speaker separation (diarization), name boosting | Switch to **local Whisper** in Settings, or type lines by hand |
+| `DEEPGRAM_API_KEY` | Paid speech-to-text (≈ $0.45 per hour of actual speech; new accounts usually get free credit): most accurate, separates speakers | **Free local Whisper** is used automatically. It runs on the laptop; enrol voices so it knows who's talking |
 | `ANTHROPIC_API_KEY` | The listener (Claude Haiku 5.5 reads the table and reports events), the command bar, PDF parsing later | The **offline listener** handles explicit phrasing ("the goblin takes 8", "nineteen for Thorin", "I cast Bless"); the command bar understands the same, plus `undo`, `rewind 5 min`, `note: …`, `move the party to …` |
 
 The app never stops working when a key is missing, the network drops or a provider fails: it shows a small card and
 carries on as a manual tracker. Audio is buffered while a provider is unreachable and caught up when it returns.
-
-### Optional local extras
-
-```bash
-cd backend
-.venv/bin/pip install -e ".[whisper]"   # offline speech-to-text (faster-whisper)
-.venv/bin/pip install -e ".[voice]"     # voice fingerprints for speaker ID on the shared mic (pulls in PyTorch)
-```
-
-On Linux without a GPU, install the smaller CPU build of PyTorch first:
-`.venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu`.
-
-Without `voice`, speaker ID still works via phone mics and via your corrections ("all from this voice").
 
 ## Running your first session
 

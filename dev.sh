@@ -1,26 +1,15 @@
 #!/usr/bin/env bash
-# One-command dev start: backend (FastAPI, :8000) + frontend (Vite, :5173). Ctrl+C stops both.
+# Developer start: backend (hot reload, :8000) + UI dev server (:5173). Ctrl+C stops both.
+# Most people should use the Mac app instead: double-click "Install DM Copilot.command" once.
 set -euo pipefail
 cd "$(dirname "$0")"
-
-[ -f .env ] || { cp .env.example .env; echo "Created .env from .env.example; add your API keys there."; }
-
-if [ ! -x backend/.venv/bin/python ]; then
-  echo "Setting up Python environment…"
-  python3 -m venv backend/.venv
-  backend/.venv/bin/pip install -q --upgrade pip
-  backend/.venv/bin/pip install -q -e "backend[dev]"
-fi
-if [ ! -d frontend/node_modules ]; then
-  echo "Installing frontend packages…"
-  (cd frontend && npm install --silent)
-fi
-
+bash scripts/setup.sh
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 trap 'kill 0' EXIT INT TERM
-(cd backend && .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port "${DMC_PORT:-8000}" --reload --reload-dir app) &
+(cd backend && .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port "${DMC_PORT:-8000}" --reload --reload-dir app) &
 (cd frontend && npm run dev -- --host 127.0.0.1) &
-sleep 2
+sleep 3
 echo
-echo "  DM Copilot →  http://localhost:5173"
+echo "  DM Copilot (dev) →  http://localhost:5173"
 echo
 wait
