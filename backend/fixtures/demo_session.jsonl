@@ -1,0 +1,11 @@
+{"t": 0.0, "speaker": "dm", "label": 0, "text": "The rain hammers the roof of the Drowned Chapel as you push the doors open."}
+{"t": 4.2, "speaker": "priya", "label": 1, "text": "Lia checks the floor for traps before anyone walks in."}
+{"t": 7.0, "speaker": "dm", "label": 0, "text": "Roll me a perception check."}
+{"t": 9.1, "speaker": "priya", "label": 1, "text": "That's a seventeen."}
+{"t": 11.5, "speaker": "dm", "label": 0, "text": "You spot a loose flagstone near the altar. Behind it, a figure in a grey cloak turns: it's Vesper a thorn."}
+{"t": 16.0, "speaker": "marcus", "label": 2, "text": "Thorin raises his axe. I don't trust her."}
+{"t": 18.4, "speaker": "dm", "label": 0, "text": "Two sahuagin burst out of the flooded crypt. Roll initiative!"}
+{"t": 21.0, "speaker": "marcus", "label": 2, "text": "Nineteen for Thorin."}
+{"t": 22.3, "speaker": "sam", "label": 3, "text": "Brother Aldric got a twelve."}
+{"t": 24.0, "speaker": "marcus", "label": 2, "text": "I swing at the closest one. That's a twenty-one to hit, eleven slashing damage."}
+{"t": 27.5, "speaker": "dm", "label": 0, "text": "Vesper a thorn shouts from the altar: they came for the bell!"}

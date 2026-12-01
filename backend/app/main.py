@@ -1,0 +1,200 @@
+"""HTTP/WebSocket API. Bound to localhost: only the DM's laptop can reach it."""
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+from datetime import datetime
+from pathlib import Path
+
+import segno
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ValidationError
+
+from .audio.pipeline import ChannelInfo
+from .command import run_command
+from .config import env
+from .core import Copilot
+from .events.tools import ToolError
+from .phone import PhoneTokens, handle_audio_socket, phone_url, serve_phone
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("dmcopilot")
+FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+
+
+class CommandIn(BaseModel):
+    text: str
+
+
+class SayIn(BaseModel):
+    text: str
+    person: str | None = None
+    channel: str = "dev"
+    diar_label: int | None = None
+
+
+class ListeningIn(BaseModel):
+    paused: bool
+
+
+def create_app(db_url: str | None = None, *, phone: bool | None = None) -> FastAPI:
+    cp = Copilot(db_url)
+    tokens = PhoneTokens(cp)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        await cp.start()
+        phone_task = await serve_phone(cp, tokens) if (env.phone_enabled if phone is None else phone) else None
+        yield
+        if phone_task:
+            phone_task.cancel()
+        await cp.stop()
+
+    app = FastAPI(title="DM Copilot", lifespan=lifespan)
+    app.state.cp = cp
+
+    @app.exception_handler(ToolError)
+    async def _tool_error(_: Request, e: ToolError):
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+
+    @app.exception_handler(ValidationError)
+    async def _validation_error(_: Request, e: ValidationError):
+        return JSONResponse({"ok": False, "error": e.errors(include_url=False, include_context=False)}, status_code=422)
+
+    # ---------------------------------------------------------------- state & tools
+    @app.get("/api/worklet.js", include_in_schema=False)
+    async def worklet():  # single source for the audio worklet (DM browser + phone page)
+        return FileResponse(Path(__file__).parent / "static" / "pcm-worklet.js", media_type="application/javascript")
+
+    @app.get("/api/bootstrap")
+    async def bootstrap():
+        return cp.bootstrap()
+
+    @app.get("/api/state")
+    async def state(as_of: datetime | None = None):
+        return cp.log.state_at(as_of) if as_of else cp.log.state
+
+    @app.post("/api/tools/{name}")
+    async def run_tool(name: str, params: dict | None = None):
+        gid = await cp.execute(name, params or {}, actor="dm")
+        return {"ok": True, "group_id": gid}
+
+    @app.get("/api/actions")
+    async def actions(limit: int = 100):
+        return cp.log.groups()[-limit:]
+
+    @app.post("/api/command")
+    async def command(body: CommandIn):
+        return await run_command(cp, body.text)
+
+    # ---------------------------------------------------------------- transcript
+    @app.get("/api/transcript")
+    async def transcript(limit: int = 300, before_id: int | None = None, q: str | None = None, session_id: int | None = None):
+        return cp.recent_lines(min(limit, 2000), before_id=before_id, search=q, session_id=session_id)
+
+    @app.post("/api/dev/say")
+    async def dev_say(body: SayIn):
+        """Inject a transcript line as if it were heard (demos, tests, typing when the mic is off)."""
+        pid = cp._ctx().resolve_person(body.person) if body.person else None
+        return await cp.ingest_line(text=body.text, channel=body.channel, diar_label=body.diar_label, person_id=pid,
+                                    speaker_source="typed" if pid else "", provider="typed")
+
+    # ---------------------------------------------------------------- session / listening / settings
+    @app.post("/api/session/end")
+    async def end_session():
+        return await cp.end_session()
+
+    @app.post("/api/listening")
+    async def listening(body: ListeningIn):
+        await cp.set_paused(body.paused)
+        return cp.status()
+
+    @app.get("/api/settings")
+    async def get_settings():
+        return cp.public_settings()
+
+    @app.put("/api/settings")
+    async def put_settings(patch: dict):
+        return await cp.update_settings(patch)
+
+    @app.get("/api/status")
+    async def status():
+        return cp.status()
+
+    @app.get("/api/costs")
+    async def costs():
+        return cp.cost_breakdown()
+
+    @app.get("/api/privacy")
+    async def privacy():
+        return cp.privacy()
+
+    @app.delete("/api/audio")
+    async def delete_audio():
+        return {"ok": True, "files_removed": cp.delete_session_audio()}
+
+    @app.get("/api/export")
+    async def export():
+        data = cp.export()
+        stamp = datetime.now().strftime("%Y%m%d-%H%M")
+        return JSONResponse(data, headers={"Content-Disposition": f'attachment; filename="dm-copilot-{stamp}.json"'})
+
+    # ---------------------------------------------------------------- voices & phones
+    @app.post("/api/people/{person_id}/enroll")
+    async def enroll(person_id: str, request: Request):
+        return await cp.enroll(person_id, await request.body())
+
+    @app.delete("/api/people/{person_id}/voice")
+    async def clear_voice(person_id: str):
+        await cp.clear_voice(person_id)
+        return cp.voice_summary()
+
+    @app.post("/api/people/{person_id}/phone")
+    async def phone_link(person_id: str):
+        if person_id not in cp.log.state["people"]:
+            raise HTTPException(404, "Unknown person")
+        if not env.phone_enabled:
+            raise HTTPException(400, "Phone mics are disabled (DMC_PHONE_MIC=0)")
+        url = phone_url(tokens.issue(person_id))
+        svg = segno.make(url, error="m").svg_inline(scale=6, dark="#000", light="#fff", border=2)
+        return {"url": url, "qr_svg": svg}
+
+    # ---------------------------------------------------------------- websockets
+    @app.websocket("/ws/ui")
+    async def ws_ui(ws: WebSocket):
+        await ws.accept()
+        await cp.hub.add(ws)
+        try:
+            while True:
+                await ws.receive_text()  # client pings; all real traffic is server → client
+        except WebSocketDisconnect:
+            pass
+        finally:
+            cp.hub.remove(ws)
+
+    @app.websocket("/ws/audio")
+    async def ws_audio(ws: WebSocket, channel: str = "room", label: str = "Room mic"):
+        await ws.accept()
+        await handle_audio_socket(cp, ws, ChannelInfo(id=f"room:{channel}", label=label, kind="room"))
+
+    # ---------------------------------------------------------------- built frontend (production mode)
+    if FRONTEND_DIST.exists():
+        app.mount("/assets", StaticFiles(directory=FRONTEND_DIST / "assets"), name="assets")
+
+        @app.get("/{path:path}", include_in_schema=False)
+        async def spa(path: str):
+            f = FRONTEND_DIST / path
+            if path and f.is_file() and FRONTEND_DIST in f.resolve().parents:
+                return FileResponse(f)
+            return FileResponse(FRONTEND_DIST / "index.html")
+    else:
+        @app.get("/", include_in_schema=False)
+        async def root():
+            return Response("Backend running. Start the UI with ./dev.sh (or npm run dev in frontend/).", media_type="text/plain")
+
+    return app
+
+
+app = create_app()

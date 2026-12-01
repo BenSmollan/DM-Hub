@@ -1,0 +1,115 @@
+"""End-to-end through the HTTP API (the same calls the UI makes)."""
+import time
+
+
+def test_bootstrap_has_seed_campaign(client):
+    b = client.get("/api/bootstrap").json()
+    assert "demo" in b["state"]["campaign"]["name"]
+    assert {"dm", "marcus", "priya", "sam"} <= set(b["state"]["people"])
+    assert "strahd" not in b["state"]["vocab"] and "saltmere" in b["state"]["vocab"]
+    assert b["status"]["stt_ready"] is False  # no Deepgram key in tests → manual mode, no crash
+
+
+def test_fix_a_name_and_it_sticks(client):
+    line = client.post("/api/dev/say", json={"text": "We follow Strad into the crypt", "person": "Priya"}).json()
+    assert line["speaker_id"] == "priya"
+    r = client.post("/api/tools/edit_line_text", json={"line_id": line["id"], "text": "We follow Strahd into the crypt"})
+    assert r.status_code == 200
+    st = client.get("/api/state").json()
+    assert "strahd" in st["vocab"] and st["replacements"]["strad"] == "Strahd"
+    # the next time the STT mishears it, the line is fixed automatically
+    line2 = client.post("/api/dev/say", json={"text": "Strad smiles"}).json()
+    assert line2["text"] == "Strahd smiles" and line2["raw_text"] == "Strad smiles"
+    # one undo reverts the whole correction (text + vocabulary + auto-fix)
+    client.post("/api/tools/undo", json={})
+    st = client.get("/api/state").json()
+    assert "strahd" not in st["vocab"] and "strad" not in st["replacements"]
+    lines = client.get("/api/transcript").json()
+    assert next(x for x in lines if x["id"] == line["id"])["text"] == "We follow Strad into the crypt"
+
+
+def test_relabel_voice_scope(client):
+    ids = [client.post("/api/dev/say", json={"text": f"line {i}", "channel": "room:a", "diar_label": 2}).json()["id"]
+           for i in range(3)]
+    client.post("/api/tools/set_line_speaker", json={"line_id": ids[0], "person": "Marcus", "scope": "voice"})
+    lines = {x["id"]: x for x in client.get("/api/transcript").json()}
+    assert all(lines[i]["speaker_id"] == "marcus" for i in ids)
+
+
+def test_command_offline_fallbacks(client):
+    client.post("/api/tools/add_vocab", json={"terms": ["Grung"]})
+    r = client.post("/api/command", json={"text": "undo that"}).json()
+    assert r["ok"] and "grung" not in client.get("/api/state").json()["vocab"]
+    r = client.post("/api/command", json={"text": "note: Vespera lied about the key"}).json()
+    assert r["ok"] and client.get("/api/state").json()["notes"][-1]["text"] == "Vespera lied about the key"
+    r = client.post("/api/command", json={"text": "give Lia inspiration"}).json()
+    assert not r["ok"] and "ANTHROPIC_API_KEY" in r["message"]
+
+
+def test_tool_errors_are_400(client):
+    r = client.post("/api/tools/set_line_speaker", json={"line_id": 99999, "person": "Marcus"})
+    assert r.status_code == 400 and "not found" in r.json()["error"]
+
+
+def test_settings_and_privacy(client):
+    s = client.put("/api/settings", json={"stt_provider": "whisper"}).json()
+    assert s["stt_provider"] == "whisper"
+    assert client.put("/api/settings", json={"nope": 1}).status_code == 400
+    p = client.get("/api/privacy").json()
+    assert not p[0]["leaves_laptop"]  # whisper is local
+
+
+def test_audio_websocket_with_mock_stt(client):
+    import numpy as np
+
+    from app.stt.mock import SCRIPT
+    client.put("/api/settings", json={"stt_provider": "mock", "speech_hangover_s": 0.2})
+    SCRIPT.clear()
+    SCRIPT.append((0, "Roll for initiative"))
+    tone = (np.sin(np.arange(1600) / 16000 * 2 * np.pi * 220) * 8000).astype(np.int16).tobytes()
+    quiet = bytes(3200)
+    with client.websocket_connect("/ws/audio?channel=laptop&label=Laptop") as ws:
+        for _ in range(8):
+            ws.send_bytes(tone)
+        for _ in range(6):
+            ws.send_bytes(quiet)
+        deadline = time.time() + 3
+        while time.time() < deadline:
+            lines = client.get("/api/transcript").json()
+            if any(x["text"] == "Roll for initiative" for x in lines):
+                break
+            time.sleep(0.05)
+    line = next(x for x in client.get("/api/transcript").json() if x["text"] == "Roll for initiative")
+    assert line["channel"] == "room:laptop" and line["diar_label"] == 0
+
+
+def test_enroll_without_audio_is_graceful(client):
+    r = client.post("/api/people/priya/enroll", content=bytes(3200)).json()
+    assert r["ok"] is False
+
+
+def test_export(client):
+    client.post("/api/dev/say", json={"text": "hello"})
+    data = client.get("/api/export").json()
+    assert data["format"] == "dm-copilot-export/1" and data["transcript"] and data["events"]
+
+
+def test_phone_page_and_socket(client):
+    """The phone page renders valid JS and its socket only accepts the person's token."""
+    import re
+
+    from fastapi.testclient import TestClient
+
+    from app.phone import PhoneTokens, build_phone_app
+    cp = client.app_state.cp
+    tokens = PhoneTokens(cp)
+    tok = tokens.issue("sam")
+    phone = TestClient(build_phone_app(cp, tokens))
+    html = phone.get(f"/phone?t={tok}").text
+    assert "Table mic for Sam (Brother Aldric)" in html
+    m = re.search(r"const WORKLET = (\".*?\");  //", html, re.S)
+    assert m and "registerProcessor" in m.group(1)   # embedded as a JSON string, not a template literal
+    assert phone.get("/phone?t=wrong").status_code == 403
+    with phone.websocket_connect(f"/ws?t={tok}") as ws:
+        ws.send_bytes(bytes(3200))
+    assert tokens.issue("sam") != tok and tokens.person(tok) is None  # new QR revokes the old link

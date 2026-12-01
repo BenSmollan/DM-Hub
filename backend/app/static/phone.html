@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Table mic</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; font: 18px/1.4 system-ui, sans-serif; background: #111318; color: #e8e8ea;
+         display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; padding: 16px; box-sizing: border-box; text-align: center; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  p { color: #9aa0ab; margin: 4px 0 24px; }
+  button { font: inherit; font-size: 22px; padding: 18px 36px; border-radius: 14px; border: 0; background: #f2c14e; color: #111; font-weight: 700; }
+  button.on { background: #2e3440; color: #e8e8ea; }
+  .meter { width: 260px; height: 12px; background: #2a2e37; border-radius: 6px; overflow: hidden; margin: 24px auto 8px; }
+  .meter div { height: 100%; width: 0; background: #4cb944; transition: width 80ms linear; }
+  #st { font-size: 15px; color: #9aa0ab; min-height: 1.4em; }
+</style>
+</head>
+<body>
+  <h1>Table mic for {{NAME}}</h1>
+  <p>Keep this page open and the phone near you. Nothing is shown to the other players.</p>
+  <button id="go">Start mic</button>
+  <div class="meter"><div id="lvl"></div></div>
+  <div id="st">Not connected</div>
+<script>
+const WORKLET = __WORKLET__;  // injected as a JSON string by the server
+const token = new URLSearchParams(location.search).get('t');
+let ctx, stream, node, ws, wake, running = false, retry = 0;
+const $ = (id) => document.getElementById(id);
+const status = (t) => $('st').textContent = t;
+
+function connect() {
+  ws = new WebSocket(`wss://${location.host}/ws?t=${encodeURIComponent(token)}`);
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => { retry = 0; status('Live — listening'); };
+  ws.onclose = (e) => {
+    if (e.code === 4403) { status('Link expired — ask the DM for a new QR code'); stop(); return; }
+    if (!running) return;
+    status('Reconnecting…');
+    setTimeout(connect, Math.min(1000 * 2 ** retry++, 10000));
+  };
+}
+async function start() {
+  stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  try { ctx = new AudioContext({ sampleRate: 16000 }); } catch { ctx = new AudioContext(); }
+  const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }));
+  await ctx.audioWorklet.addModule(url);
+  let src;
+  try { src = ctx.createMediaStreamSource(stream); }
+  catch { await ctx.close(); ctx = new AudioContext(); await ctx.audioWorklet.addModule(url); src = ctx.createMediaStreamSource(stream); }
+  node = new AudioWorkletNode(ctx, 'pcm16-downsampler');
+  node.port.onmessage = ({ data }) => {
+    $('lvl').style.width = Math.min(100, data.rms * 400) + '%';
+    if (ws && ws.readyState === 1) ws.send(data.pcm);
+  };
+  src.connect(node);
+  running = true;
+  connect();
+  try { wake = await navigator.wakeLock.request('screen'); } catch {}
+  $('go').textContent = 'Stop mic'; $('go').classList.add('on');
+}
+function stop() {
+  running = false;
+  if (ws) ws.close();
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  if (ctx) ctx.close();
+  if (wake) wake.release();
+  $('go').textContent = 'Start mic'; $('go').classList.remove('on'); $('lvl').style.width = '0';
+}
+$('go').onclick = () => running ? (stop(), status('Stopped')) :
+  start().catch(e => status('Microphone blocked: ' + e.message));
+document.addEventListener('visibilitychange', async () => {
+  if (running && document.visibilityState === 'visible') { try { wake = await navigator.wakeLock.request('screen'); } catch {} }
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,465 @@
+"""The Copilot service: one instance per running app.
+
+Glues together the event log, tool layer, transcript store, audio pipeline,
+voice ID, settings and cost tracking, and pushes every change to the UI hub.
+Anything here may fail at runtime (mic, network, LLM); failures degrade to
+manual mode and are reported as status, never raised into the UI loop.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import shutil
+from collections import OrderedDict
+from datetime import datetime, timedelta, timezone
+
+import numpy as np
+from sqlalchemy import func, select
+
+from .audio.pipeline import AudioChannel, AudioManager, ChannelInfo
+from .audio.voiceid import VoiceID
+from .config import RUNTIME_DEFAULTS, env
+from .db import init_engine, run_migrations, session_scope
+from .events.log import EventLog, NewEvent, undone_groups
+from .events.tools import TOOLS, ToolContext, ToolError, apply_replacements
+from .models import Campaign, GameSession, Setting, TranscriptLine, Usage, VoiceSample, utcnow
+from .realtime import Hub
+from .stt import PROVIDERS, STTResult, make_backend
+from .stt.base import SAMPLE_RATE
+
+log = logging.getLogger(__name__)
+
+
+def _iso(dt: datetime | None) -> str | None:
+    if dt is None:
+        return None
+    return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).isoformat()
+
+
+class Copilot:
+    def __init__(self, db_url: str | None = None):
+        self.db_url = db_url
+        self.hub = Hub()
+        self.voice = VoiceID()
+        self.line_emb: OrderedDict[int, np.ndarray] = OrderedDict()   # recent line embeddings (for learning)
+        self.epoch_votes: dict[str, str] = {}
+        self._settings: dict = {}
+        self._status_pending = False
+        self.session_cost = 0.0
+        self.audio: AudioManager | None = None
+
+    # ------------------------------------------------------------------ lifecycle
+    async def start(self) -> None:
+        run_migrations(self.db_url)
+        init_engine(self.db_url)
+        self._load_settings()
+        from .seed import ensure_campaign
+        self.campaign_id = ensure_campaign(self)
+        self.log = EventLog(self.campaign_id)
+        self.session_id = self._current_or_new_session()
+        self.session_cost = self._sum_cost(self.session_id)
+        self._refresh_voice_profiles()
+        self.audio = AudioManager(settings=self.settings, make_backend=self._make_backend,
+                                  on_result=self.on_result, on_status=self.status_changed, on_bill=self.bill_stt)
+        self.audio.audio_dir = env.audio_dir / f"session_{self.session_id}"
+        self.audio.start()
+        if self.voice.available:  # warm the encoder so the first line isn't slow
+            asyncio.get_running_loop().run_in_executor(None, self.voice._enc)
+
+    async def stop(self) -> None:
+        if self.audio:
+            await self.audio.shutdown()
+
+    # ------------------------------------------------------------------ settings
+    def _load_settings(self) -> None:
+        with session_scope() as s:
+            stored = {r.key: r.value for r in s.scalars(select(Setting))}
+        self._settings = {**RUNTIME_DEFAULTS,
+                          **{k: v for k, v in stored.items() if k in RUNTIME_DEFAULTS or k.startswith("_")}}
+
+    def settings(self) -> dict:
+        return self._settings
+
+    def _store_setting(self, key, value) -> None:
+        with session_scope() as s:
+            s.merge(Setting(key=key, value=value))
+        self._settings[key] = value
+
+    async def update_settings(self, patch: dict) -> dict:
+        unknown = set(patch) - set(RUNTIME_DEFAULTS)
+        if unknown:
+            raise ToolError(f"Unknown settings: {', '.join(sorted(unknown))}")
+        if "stt_provider" in patch and patch["stt_provider"] not in PROVIDERS:
+            raise ToolError(f"Unknown STT provider {patch['stt_provider']}")
+        provider_keys = {"stt_provider", "stt_model", "stt_language", "whisper_model", "whisper_device"}
+        for k, v in patch.items():
+            self._store_setting(k, v)
+        if provider_keys & set(patch) and self.audio:
+            await self.audio.reset_backends()
+        self.hub.send("settings", self.public_settings())
+        self._check_cap()
+        return self.public_settings()
+
+    def public_settings(self) -> dict:
+        return {k: v for k, v in self._settings.items() if not k.startswith("_")}
+
+    # ------------------------------------------------------------------ sessions
+    def _current_or_new_session(self) -> int:
+        with session_scope() as s:
+            cur = s.scalars(select(GameSession).where(GameSession.campaign_id == self.campaign_id,
+                                                      GameSession.ended_at.is_(None))
+                            .order_by(GameSession.id.desc())).first()
+            if cur:
+                return cur.id
+            n = s.scalar(select(func.count()).select_from(GameSession).where(GameSession.campaign_id == self.campaign_id))
+            gs = GameSession(campaign_id=self.campaign_id, number=(n or 0) + 1)
+            s.add(gs)
+            s.flush()
+            return gs.id
+
+    def session_info(self) -> dict:
+        with session_scope() as s:
+            gs = s.get(GameSession, self.session_id)
+            return {"id": gs.id, "number": gs.number, "title": gs.title, "started_at": _iso(gs.started_at),
+                    "ended_at": _iso(gs.ended_at)}
+
+    async def end_session(self) -> dict:
+        with session_scope() as s:
+            s.get(GameSession, self.session_id).ended_at = utcnow()
+        return await self.new_session()
+
+    async def new_session(self) -> dict:
+        self.session_id = self._current_or_new_session()
+        self.session_cost = self._sum_cost(self.session_id)
+        if self.audio:
+            self.audio.audio_dir = env.audio_dir / f"session_{self.session_id}"
+        self.hub.send("reload", {})
+        return self.session_info()
+
+    # ------------------------------------------------------------------ tools
+    def _ctx(self) -> ToolContext:
+        return ToolContext(state=self.log.state, get_line=self.get_line, find_lines=self.find_lines)
+
+    async def execute(self, name: str, params: dict, *, actor: str = "dm",
+                      source_line_ids: list[int] | None = None) -> str | None:
+        spec = TOOLS.get(name)
+        if spec is None:
+            raise ToolError(f"Unknown tool '{name}'")
+        p = spec.params.model_validate(params or {})
+        if name == "undo":
+            gid = self.log.undo(p.group_id, actor=actor, session_id=self.session_id)
+        elif name == "redo":
+            gid = self.log.redo(actor=actor, session_id=self.session_id)
+        elif name == "rewind":
+            gid = self.log.rewind(datetime.now(timezone.utc) - timedelta(minutes=p.minutes),
+                                  actor=actor, session_id=self.session_id)
+        else:
+            ctx = self._ctx()
+            evs: list[NewEvent] = spec.fn(ctx, p)
+            if source_line_ids:
+                for e in evs:
+                    e.source_line_ids = e.source_line_ids or source_line_ids
+            gid = self.log.append(evs, actor=actor, tool=name, session_id=self.session_id) or None
+            for fn in ctx.deferred:
+                fn()
+            if gid and name == "set_line_speaker":
+                self._learn_voices(gid, evs)
+        if gid:
+            self._after_change(gid)
+        return gid
+
+    def _after_change(self, gid: str) -> None:
+        group = next((g for g in reversed(self.log.groups()) if g["group_id"] == gid), None)
+        self.hub.send("state", self.log.state)
+        self.hub.send("action", group)
+        touched = {ev["payload"].get("line_id") for ev in self.log.events if ev["group_id"] == gid}
+        if group and group["is_undo"]:  # undo/redo may affect lines and learned voices of the target groups
+            targets = next(e for e in self.log.events if e["group_id"] == gid)["payload"]["target_groups"]
+            touched |= {ev["payload"].get("line_id") for ev in self.log.events if ev["group_id"] in targets}
+            self._refresh_voice_profiles()
+        for lid in touched - {None}:
+            ln = self.get_line(lid)
+            if ln:
+                self.hub.send("line", ln)
+
+    def group_summaries(self, gid: str) -> list[str]:
+        return next((g["summaries"] for g in self.log.groups() if g["group_id"] == gid), [])
+
+    # ------------------------------------------------------------------ transcript
+    def _line_dict(self, r: TranscriptLine) -> dict:
+        edit = self.log.state["line_edits"].get(str(r.id), {})
+        return {"id": r.id, "session_id": r.session_id, "ts": _iso(r.ts), "t_start": r.t_start, "t_end": r.t_end,
+                "channel": r.channel, "epoch": r.epoch, "diar_label": r.diar_label,
+                "auto_person_id": r.person_id, "speaker_source": r.speaker_source, "speaker_conf": r.speaker_conf,
+                "speaker_id": edit.get("person_id", r.person_id), "speaker_edited": "person_id" in edit,
+                "text": edit.get("text", r.text), "raw_text": r.raw_text, "edited": "text" in edit,
+                "confidence": r.confidence, "provider": r.provider,
+                "person_id": edit.get("person_id", r.person_id)}
+
+    def get_line(self, line_id: int) -> dict | None:
+        with session_scope() as s:
+            r = s.get(TranscriptLine, line_id)
+            return self._line_dict(r) if r else None
+
+    def find_lines(self, channel: str, epoch: int, label: int) -> list[dict]:
+        with session_scope() as s:
+            rows = s.scalars(select(TranscriptLine).where(TranscriptLine.channel == channel, TranscriptLine.epoch == epoch,
+                                                          TranscriptLine.diar_label == label)).all()
+            return [self._line_dict(r) for r in rows]
+
+    def recent_lines(self, limit: int = 300, *, before_id: int | None = None, search: str | None = None,
+                     session_id: int | None = None) -> list[dict]:
+        with session_scope() as s:
+            q = select(TranscriptLine).where(TranscriptLine.session_id == (session_id or self.session_id))
+            if before_id:
+                q = q.where(TranscriptLine.id < before_id)
+            rows = s.scalars(q.order_by(TranscriptLine.id.desc()).limit(limit if not search else 5000)).all()
+            out = [self._line_dict(r) for r in reversed(rows)]
+        if search:
+            needle = search.lower()
+            out = [ln for ln in out if needle in ln["text"].lower() or needle in self.person_name(ln["speaker_id"]).lower()]
+            out = out[-limit:]
+        return out
+
+    def person_name(self, pid: str | None) -> str:
+        p = self.log.state["people"].get(pid or "")
+        return p["name"] if p else "Unknown"
+
+    async def ingest_line(self, *, text: str, channel: str, epoch: int = 0, diar_label: int | None = None,
+                          person_id: str | None = None, speaker_source: str = "", speaker_conf: float | None = None,
+                          t_start: float = 0.0, t_end: float = 0.0, confidence: float | None = None,
+                          provider: str = "", embedding: np.ndarray | None = None) -> dict:
+        fixed = apply_replacements(text, self.log.state["replacements"])
+        with session_scope() as s:
+            row = TranscriptLine(session_id=self.session_id, channel=channel, epoch=epoch, diar_label=diar_label,
+                                 person_id=person_id, speaker_source=speaker_source, speaker_conf=speaker_conf,
+                                 text=fixed, raw_text=text, t_start=t_start, t_end=t_end, confidence=confidence,
+                                 provider=provider)
+            s.add(row)
+            s.flush()
+            line = self._line_dict(row)
+        if embedding is not None:
+            self.line_emb[line["id"]] = embedding
+            while len(self.line_emb) > 1000:
+                self.line_emb.popitem(last=False)
+        self.hub.send("line", line)
+        return line
+
+    # ------------------------------------------------------------------ audio → transcript
+    def _make_backend(self):
+        st = self.log.state
+        vocab = [v["term"] for v in st["vocab"].values()]
+        return make_backend(self.settings(), vocab)
+
+    async def on_result(self, ch: AudioChannel, epoch: int, r: STTResult, t0: float, t1: float) -> None:
+        if not r.is_final:
+            self.hub.send("interim", {"channel": ch.info.id, "text": r.text, "diar_label": r.speaker,
+                                      "person_id": ch.info.person_id})
+            return
+        if not r.text.strip():
+            return
+        pid, src, conf, emb = await self._resolve_speaker(ch, epoch, r.speaker, t0, t1)
+        await self.ingest_line(text=r.text.strip(), channel=ch.info.id, epoch=epoch, diar_label=r.speaker,
+                               person_id=pid, speaker_source=src, speaker_conf=conf, t_start=t0, t_end=t1,
+                               confidence=r.confidence, provider=self.settings()["stt_provider"], embedding=emb)
+        self.hub.send("interim", {"channel": ch.info.id, "text": "", "diar_label": r.speaker})
+
+    async def _resolve_speaker(self, ch: AudioChannel, epoch: int, label: int | None, t0: float, t1: float):
+        """Phone channel = ground truth; then DM-taught voice labels; then enrolled voiceprints."""
+        if ch.info.kind == "phone" and ch.info.person_id:
+            return ch.info.person_id, "channel", 1.0, None
+        key = f"{ch.info.id}|{epoch}|{label}"
+        emb = None
+        if self.voice.available:
+            pcm = ch.slice(int(t0 * SAMPLE_RATE), int(t1 * SAMPLE_RATE))
+            try:
+                emb = await asyncio.to_thread(self.voice.embed, pcm)
+            except Exception:
+                log.exception("voice embedding failed")
+        if label is not None and key in self.log.state["diar_map"]:
+            return self.log.state["diar_map"][key], "learned", 0.95, emb
+        if emb is not None:
+            pid, score = self.voice.match(emb, self.settings()["voice_match_threshold"])
+            if pid:
+                if label is not None:
+                    self.epoch_votes[key] = pid
+                return pid, "voiceprint", round(score, 3), emb
+        if label is not None and key in self.epoch_votes:
+            return self.epoch_votes[key], "voiceprint", 0.6, emb
+        return None, "", None, emb
+
+    # ------------------------------------------------------------------ voices
+    def _refresh_voice_profiles(self) -> None:
+        undone = undone_groups(self.log.events)
+        people = self.log.state["people"]
+        samples: dict[str, list[np.ndarray]] = {}
+        with session_scope() as s:
+            for vs in s.scalars(select(VoiceSample).where(VoiceSample.campaign_id == self.campaign_id)):
+                if vs.person_id in people and (vs.group_id or "") not in undone:
+                    samples.setdefault(vs.person_id, []).append(np.frombuffer(vs.embedding, dtype=np.float32))
+        self.voice.set_samples(samples)
+        self._voice_counts = {pid: len(v) for pid, v in samples.items()}
+
+    def _learn_voices(self, gid: str, evs: list[NewEvent]) -> None:
+        added = 0
+        with session_scope() as s:
+            for e in evs:
+                if e.type == "line_speaker_set" and e.payload["person_id"] and e.payload["line_id"] in self.line_emb:
+                    s.add(VoiceSample(campaign_id=self.campaign_id, person_id=e.payload["person_id"], source="correction",
+                                      embedding=self.line_emb[e.payload["line_id"]].tobytes(), group_id=gid))
+                    added += 1
+        if added:
+            self._refresh_voice_profiles()
+
+    async def enroll(self, person_id: str, pcm: bytes) -> dict:
+        if person_id not in self.log.state["people"]:
+            raise ToolError("Unknown person")
+        if not self.voice.available:
+            return {"ok": False, "message": self.voice.reason, "samples": 0}
+        arr = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype=np.int16)
+        emb = await asyncio.to_thread(self.voice.embed, arr)
+        if emb is None:
+            return {"ok": False, "message": "Couldn't hear enough speech. Read the whole phrase, a little closer to the mic.",
+                    "samples": self._voice_counts.get(person_id, 0)}
+        with session_scope() as s:
+            s.add(VoiceSample(campaign_id=self.campaign_id, person_id=person_id, embedding=emb.tobytes(), source="enroll"))
+        self._refresh_voice_profiles()
+        self.hub.send("voices", self.voice_summary())
+        return {"ok": True, "message": "Voice saved.", "samples": self._voice_counts.get(person_id, 0)}
+
+    async def clear_voice(self, person_id: str) -> None:
+        with session_scope() as s:
+            for vs in s.scalars(select(VoiceSample).where(VoiceSample.person_id == person_id)):
+                s.delete(vs)
+        self._refresh_voice_profiles()
+        self.hub.send("voices", self.voice_summary())
+
+    def voice_summary(self) -> dict:
+        return {"available": self.voice.available, "reason": self.voice.reason, "counts": self._voice_counts}
+
+    # ------------------------------------------------------------------ listening / status
+    async def set_paused(self, paused: bool, reason: str = "") -> None:
+        await self.audio.set_paused(paused, reason or ("Paused by DM" if paused else ""))
+        self.status_changed()
+
+    def status(self) -> dict:
+        s = self.settings()
+        prov = PROVIDERS[s["stt_provider"]]
+        return {
+            "listening": not self.audio.paused, "pause_reason": self.audio.pause_reason,
+            "stt_provider": s["stt_provider"], "stt_label": prov["label"],
+            "stt_ready": s["stt_provider"] != "deepgram" or bool(env.deepgram_api_key),
+            "llm_ready": bool(env.anthropic_api_key),
+            "channels": self.audio.describe(),
+            "cost": {"session_usd": round(self.session_cost, 4), "cap_usd": s["spend_cap_usd"]},
+            "voice": self.voice_summary(),
+            "phone_enabled": env.phone_enabled,
+        }
+
+    def status_changed(self) -> None:
+        if self._status_pending:
+            return
+        self._status_pending = True
+
+        async def flush():
+            await asyncio.sleep(0.2)
+            self._status_pending = False
+            self.hub.send("status", self.status())
+        try:
+            asyncio.get_running_loop().create_task(flush())
+        except RuntimeError:
+            self._status_pending = False
+
+    # ------------------------------------------------------------------ costs
+    def _sum_cost(self, session_id: int) -> float:
+        with session_scope() as s:
+            return float(s.scalar(select(func.coalesce(func.sum(Usage.cost_usd), 0.0)).where(Usage.session_id == session_id)))
+
+    def _add_usage(self, kind: str, provider: str, units: dict, cost: float, detail: str = "") -> None:
+        with session_scope() as s:
+            s.add(Usage(session_id=self.session_id, kind=kind, provider=provider, units=units, cost_usd=cost, detail=detail))
+        self.session_cost += cost
+        self._check_cap()
+
+    def bill_stt(self, seconds: float) -> None:
+        provider = self.settings()["stt_provider"]
+        cost = seconds / 60 * self.settings()["stt_rate_per_min"] if PROVIDERS[provider]["cloud"] else 0.0
+        self._add_usage("stt", provider, {"seconds": round(seconds, 2)}, cost)
+
+    def record_llm_usage(self, model: str, usage, detail: str) -> None:
+        price = self.settings()["llm_prices"].get(model, [0, 0, 0, 0])
+        inp, out = usage.input_tokens or 0, usage.output_tokens or 0
+        cr, cw = getattr(usage, "cache_read_input_tokens", 0) or 0, getattr(usage, "cache_creation_input_tokens", 0) or 0
+        cost = (inp * price[0] + out * price[1] + cr * price[2] + cw * price[3]) / 1e6
+        self._add_usage("llm", model, {"in": inp, "out": out, "cache_read": cr, "cache_write": cw}, cost, detail)
+
+    def _check_cap(self) -> None:
+        cap = self.settings()["spend_cap_usd"]
+        if cap and self.session_cost >= cap and self.audio and not self.audio.paused:
+            asyncio.get_running_loop().create_task(self.set_paused(True, f"Spending cap ${cap:.2f} reached"))
+            self.hub.send("notice", {"level": "warn", "text": f"Spending cap reached (${cap:.2f}); listening paused. "
+                                                              "Raise the cap in Settings to continue."})
+
+    def cost_breakdown(self) -> dict:
+        with session_scope() as s:
+            rows = s.execute(select(Usage.kind, Usage.provider, func.sum(Usage.cost_usd), func.count())
+                             .where(Usage.session_id == self.session_id).group_by(Usage.kind, Usage.provider)).all()
+            started = s.get(GameSession, self.session_id).started_at
+        hours = max((datetime.now(timezone.utc) - (started if started.tzinfo else started.replace(tzinfo=timezone.utc)))
+                    .total_seconds() / 3600, 1 / 60)
+        return {"session_usd": round(self.session_cost, 4), "per_hour_usd": round(self.session_cost / hours, 3),
+                "items": [{"kind": k, "provider": p, "usd": round(c or 0, 4), "calls": n} for k, p, c, n in rows]}
+
+    # ------------------------------------------------------------------ privacy / data
+    def privacy(self) -> list[dict]:
+        s = self.settings()
+        prov = PROVIDERS[s["stt_provider"]]
+        return [
+            {"what": "Microphone audio (speech only, silence is never sent)", "goes_to": prov["destination"],
+             "leaves_laptop": prov["cloud"]},
+            {"what": "Vocabulary list (names) for recognition boosting", "goes_to": prov["destination"],
+             "leaves_laptop": prov["cloud"]},
+            {"what": "Command bar text + recent transcript + party names", "goes_to":
+                "Anthropic Claude API" if env.anthropic_api_key else "nowhere (no API key)",
+             "leaves_laptop": bool(env.anthropic_api_key)},
+            {"what": "Voice fingerprints (enrollment)", "goes_to": "this laptop only", "leaves_laptop": False},
+            {"what": "Transcript, events, notes, settings", "goes_to": f"this laptop ({env.data_dir})", "leaves_laptop": False},
+            {"what": "Raw session audio", "goes_to": "this laptop" if s["keep_audio"] else "not stored",
+             "leaves_laptop": False},
+        ]
+
+    def delete_session_audio(self) -> int:
+        removed = 0
+        if env.audio_dir.exists():
+            for d in env.audio_dir.iterdir():
+                if d.is_dir():
+                    removed += sum(1 for _ in d.iterdir())
+                    shutil.rmtree(d, ignore_errors=True)
+        for ch in self.audio.channels.values():
+            if ch._file:
+                ch._file.close()
+                ch._file = None
+        return removed
+
+    def export(self) -> dict:
+        with session_scope() as s:
+            sessions = [{"id": g.id, "number": g.number, "title": g.title, "started_at": _iso(g.started_at),
+                         "ended_at": _iso(g.ended_at)}
+                        for g in s.scalars(select(GameSession).where(GameSession.campaign_id == self.campaign_id))]
+            camp = s.get(Campaign, self.campaign_id)
+            lines = [self._line_dict(r) for r in s.scalars(
+                select(TranscriptLine).join(GameSession).where(GameSession.campaign_id == self.campaign_id)
+                .order_by(TranscriptLine.id))]
+        return {"format": "dm-copilot-export/1", "exported_at": datetime.now(timezone.utc).isoformat(),
+                "campaign": {"id": camp.id, "name": camp.name, "rules_version": camp.rules_version},
+                "sessions": sessions, "events": self.log.events, "state": self.log.state, "transcript": lines,
+                "settings": self.public_settings()}
+
+    def bootstrap(self) -> dict:
+        return {"campaign_id": self.campaign_id, "session": self.session_info(), "state": self.log.state,
+                "lines": self.recent_lines(300), "actions": [g for g in self.log.groups()[-50:]],
+                "settings": self.public_settings(), "status": self.status(), "providers": PROVIDERS,
+                "tools": sorted(TOOLS)}
+
+
+__all__ = ["Copilot", "ChannelInfo"]
