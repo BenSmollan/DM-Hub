@@ -282,11 +282,19 @@ def name_index(kind: str, version: str) -> dict[str, str]:
 
 
 def find_monster(name: str, version: str = "2014") -> dict | None:
-    key = name_index("monster", version).get(name.strip().lower())
+    """Exact name match only (case, a leading "the" and plurals ignored). A near miss like "Reef Shark Swarm" must
+    not silently become "Reef Shark": unknown creatures get a custom stat block instead."""
+    idx = name_index("monster", version)
+    low = re.sub(r"^the\s+", "", name.strip().lower())
+    cands = [low]
+    if low.endswith("ies"):
+        cands.append(low[:-3] + "y")
+    if low.endswith("es"):
+        cands.append(low[:-2])
+    if low.endswith("s"):
+        cands.append(low[:-1])
+    key = next((idx[c] for c in cands if c in idx), None)
     if not key:
-        hits = search(name, version=version, kinds=["monster"], limit=1)
-        if not hits or hits[0]["name"].lower().split()[0] != name.strip().lower().split()[0]:
-            return None
-        return hits[0]["data"]
+        return None
     e = get_entry("monster", key, version)
     return e["data"] if e else None

@@ -204,6 +204,18 @@ def create_app(db_url: str | None = None, *, phone: bool | None = None) -> FastA
             raise HTTPException(404, "Not found")
         return FileResponse(f)
 
+    @app.get("/api/encounters")
+    async def encounters():
+        return cp.adventures.encounters()
+
+    @app.post("/api/encounters/evaluate")
+    async def evaluate_encounter(body: dict):
+        return cp.adventures.evaluate(body.get("monsters", []), body.get("method"))
+
+    @app.get("/api/bestiary")
+    async def bestiary():
+        return cp.log.state.get("bestiary", {})
+
     @app.post("/api/adventures/{aid}/reprocess")
     async def reprocess_adventure(aid: int):
         try:

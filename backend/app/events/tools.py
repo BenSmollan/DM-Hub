@@ -30,6 +30,7 @@ class ToolContext:
     find_lines: Callable[[str, int, int], list[dict]]            # (channel, epoch, label) -> lines
     deferred: list[Callable[[], Any]] = field(default_factory=list)  # side effects after commit
     scenes: Callable[[], list] = lambda: []                     # (node_id, title) of the active adventure
+    adventure_node: Callable[[int], Optional[dict]] = lambda i: None   # a node of the active adventure (edits applied)
 
     def defer(self, fn: Callable[[], Any]) -> None:
         self.deferred.append(fn)

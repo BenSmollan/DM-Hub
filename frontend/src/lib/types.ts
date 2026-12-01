@@ -66,6 +66,7 @@ export interface GameState {
   prompts: Record<string, Prompt>;
   suggestions: Record<string, Suggestion>;
   location: string;
+  bestiary: Record<string, StatBlock>;
   adventure: { active: number | null; scene: number | null; scene_title: string; visited: number[]; edits: Record<string, any> };
   people: Record<string, Person>;
   vocab: Record<string, VocabEntry>;

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, tool } from '../lib/api';
 import { notify, useStore } from '../lib/store';
+import { EncounterEditor } from '../components/Encounter';
 
 export interface AdvInfo { id: number; title: string; filename: string; pages: number; status: string; progress: number; message: string; used_llm: boolean }
 export interface AdvNode {
@@ -159,24 +160,14 @@ export default function AdventurePanel() {
 }
 
 function NodeView({ n, nodes, aid, onOpen, onPage }: { n: AdvNode; nodes: AdvNode[]; aid: number; onOpen: (id: number) => void; onPage: (p: number) => void }) {
-  const game = useStore((s) => s.game)!;
   const [editing, setEditing] = useState<'' | 'title' | 'body'>('');
+  const [prep, setPrep] = useState(false);
   const [draft, setDraft] = useState('');
   const kids = nodes.filter((c) => c.parent_id === n.id && !c.hidden);
   const save = async (field: 'title' | 'body') => {
     setEditing('');
     if (draft.trim() && draft !== n[field]) await tool('edit_adventure_node', { node_id: n.id, [field]: draft });
   };
-  async function startEncounter() {
-    const srd = (n.data.monsters ?? []).filter((m: any) => m.source !== 'adventure').map((m: any) => `${m.count} ${m.name}`);
-    if (!game.combat.active) await tool('start_combat', { monsters: srd });
-    else for (const m of (n.data.monsters ?? []).filter((m: any) => m.source !== 'adventure')) await tool('add_monsters', { monster: m.name, count: m.count });
-    for (const m of (n.data.monsters ?? []).filter((m: any) => m.source === 'adventure')) {
-      const sb = nodes.find((x) => x.kind === 'statblock' && x.title === m.ref)?.data?.statblock;
-      await tool('add_monsters', { monster: m.name, count: m.count, hp: sb?.hp ?? 10, ac: sb?.ac ?? 12, cr: String(sb?.cr ?? '0') });
-    }
-    notify(`Encounter started: ${n.title}`);
-  }
   return (
     <div className="node">
       <div className="node-head">
@@ -191,14 +182,15 @@ function NodeView({ n, nodes, aid, onOpen, onPage }: { n: AdvNode; nodes: AdvNod
         <span className="spacer" />
         {['room', 'section', 'chapter'].includes(n.kind) &&
           <button className="btn on small" onClick={() => tool('set_scene', { scene: String(n.id) })}>We're here</button>}
-        {n.data?.monsters?.length > 0 && <button className="btn small" onClick={startEncounter}>⚔ Start this encounter</button>}
+        {['room', 'section'].includes(n.kind) && !n.data?.monsters?.length &&
+          <button className="link small" onClick={() => setPrep(true)}>+ encounter</button>}
         <button className="link small muted" onClick={() => tool('edit_adventure_node', { node_id: n.id, hidden: true })}>Hide</button>
       </div>
-      {n.data?.monsters?.length > 0 && (
-        <div className="chips">{n.data.monsters.map((m: any) => <span key={m.name} className="chip">{m.count} × {m.name}
-          <span className="muted small"> {m.source === 'srd' ? 'SRD' : m.source === 'adventure' ? 'this book' : 'Claude'}</span></span>)}</div>
+      {(n.data?.monsters?.length > 0 || prep) && (
+        <div className="enc-box"><h4>Encounter</h4>
+          <EncounterEditor key={n.id + JSON.stringify(n.data.encounter_edit ?? {})} nodeId={n.id}
+            initial={{ monsters: n.data.monsters ?? [], tactics: n.data.tactics, terrain: n.data.terrain }} /></div>
       )}
-      {n.data?.tactics && <p className="tactics"><b>Tactics.</b> {n.data.tactics}</p>}
       {n.kind === 'npc' && ['wants', 'secret', 'voice'].filter((k) => n.data?.[k]).map((k) => <p key={k}><b>{k}:</b> {n.data[k]}</p>)}
       {n.kind === 'map' && n.data?.file && <>
         <div className="row small">

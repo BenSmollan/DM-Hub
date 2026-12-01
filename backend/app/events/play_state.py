@@ -331,7 +331,7 @@ def _combat_end(s, p):
     init_play_state(s)
     s["combat"] = {"active": False, "round": 0, "current": None, "combatants": {},
                    "group_initiative": s["combat"].get("group_initiative", True)}
-    s["prompts"] = {k: v for k, v in s["prompts"].items() if v["kind"] not in TURN_SCOPED_PROMPTS | {"concentration"}}
+    s["prompts"] = {k: v for k, v in s["prompts"].items() if v["kind"] not in TURN_SCOPED_PROMPTS | {"concentration", "tactics"}}
 
 
 @reducer("combatant_add")
@@ -560,3 +560,16 @@ def _scene_set(s, p):
         a["visited"].append(p["node_id"])
     init_play_state(s)
     s["location"] = p["title"]
+
+
+# ---------------------------------------------------------------------------
+# Bestiary (Phase 4): the campaign's own stat blocks (from the book or made by the DM). Beats the SRD.
+# ---------------------------------------------------------------------------
+@reducer("statblock_upsert")
+def _statblock_upsert(s, p):
+    s.setdefault("bestiary", {})[p["key"]] = p["statblock"]
+
+
+@reducer("statblock_remove")
+def _statblock_remove(s, p):
+    s.setdefault("bestiary", {}).pop(p["key"], None)

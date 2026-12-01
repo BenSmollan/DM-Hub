@@ -115,7 +115,12 @@ class Adventures:
                          **({"title": title} if title else {}))
             vocab = [NewEvent("vocab_add", {"term": t, "category": c, "source": "adventure"}, "")
                      for t, c in names_for_vocab(nodes) if t.lower() not in self.cp.log.state["vocab"]]
-            evs = [NewEvent("adventure_activate", {"id": aid}, f"Adventure ready: {title or aid}")] + vocab
+            from ..events.play_tools import complete_statblock
+            book = [NewEvent("statblock_upsert", {"key": sbd["key"], "statblock": sbd}, "")
+                    for sbd in (complete_statblock({**n.data["statblock"], "name": n.title, "origin": "book",
+                                                    "source": f"{title or 'adventure'} p{n.page_start}"}, "book")
+                                for n in nodes if n.kind == "statblock" and n.data.get("statblock") and n.title != "Stat block")]
+            evs = [NewEvent("adventure_activate", {"id": aid}, f"Adventure ready: {title or aid}")] + vocab + book
             if vocab:
                 evs[0].summary += f" ({len(vocab)} names added to the vocabulary)"
             self.cp.log_append(evs, actor="system", tool="adventure_import")
@@ -162,6 +167,12 @@ class Adventures:
                 e = edits.get(str(r.id))
                 if e:
                     d.update({k: v for k, v in e.items() if k in ("title", "body", "kind", "hidden")})
+                    if e.get("encounter"):
+                        enc = e["encounter"]
+                        d["data"] = {**d["data"], "encounter_edit": enc, "encounter": True,
+                                     **{k: enc[k] for k in ("tactics", "terrain") if k in enc}}
+                        if "monsters" in enc:
+                            d["data"]["monsters"] = [{**m, "source": "dm"} for m in enc["monsters"]]
                     d["edited"] = True
                 out.append(d)
         return out
@@ -201,6 +212,46 @@ class Adventures:
                         "monsters": n["data"].get("monsters", []), "encounter": bool(n["data"].get("encounter")),
                         "flags": sorted({c["kind"] for c in kids if c["kind"] in ("treasure", "secret", "npc", "item")})})
         return out[:5]
+
+    def node(self, node_id: int) -> dict | None:
+        aid = self.cp.log.state.get("adventure", {}).get("active")
+        if not aid:
+            return None
+        return next((n for n in self.nodes(aid) if n["id"] == node_id), None)
+
+    def evaluate(self, monsters: list[dict], method: str | None = None) -> dict:
+        """Resolve each monster's stat block and rate the fight against the current party."""
+        from ..encounters import evaluate, scale_suggestions
+        from ..events.play_tools import lookup_statblock
+        st = self.cp.log.state
+        method = method or st["campaign"]["rules_version"]
+        rows, flat = [], []
+        for m in monsters:
+            sb, src = lookup_statblock(st, m["name"])
+            rows.append({"name": m["name"], "count": m.get("count", 1), "resolved": src,
+                         "cr": sb.get("cr") if sb else None, "xp": sb.get("xp") if sb else None,
+                         "ac": sb.get("ac") if sb else None, "hp": sb.get("hp") if sb else None})
+            if sb:
+                flat += [{"name": m["name"], "cr": sb.get("cr", 0), "xp": sb.get("xp", 0)}] * max(0, m.get("count", 1))
+        levels = [c.get("level", 1) for cid, c in st["characters"].items() if not st["party"].get(cid, {}).get("dead")]
+        out = {"monsters": rows, "party_levels": levels, "unresolved": [r["name"] for r in rows if not r["resolved"]]}
+        if flat and levels:
+            out["difficulty"] = evaluate(levels, flat, method)
+            out["scaling"] = scale_suggestions(levels, flat, method)
+        return out
+
+    def encounters(self) -> list[dict]:
+        aid = self.cp.log.state.get("adventure", {}).get("active")
+        if not aid:
+            return []
+        out = []
+        for n in self.nodes(aid):
+            if n.get("hidden") or not (n["data"].get("encounter") or n["data"].get("monsters")):
+                continue
+            ev = self.evaluate(n["data"].get("monsters") or [])
+            out.append({"node_id": n["id"], "title": n["title"], "page": n["page_start"], "kind": n["kind"],
+                        "tactics": n["data"].get("tactics", ""), "terrain": n["data"].get("terrain", ""), **ev})
+        return out
 
     def page_png(self, aid: int, page: int) -> Path:
         d = adv_dir(aid) / "pages"

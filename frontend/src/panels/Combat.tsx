@@ -4,6 +4,7 @@ import { creature, turnOrder, useStore } from '../lib/store';
 import type { Combatant, SrdHit } from '../lib/types';
 import { ConditionChips, HpControl, Pips, StatBlockView } from '../components/play';
 import { CharacterSheetView } from './Party';
+import { EncounterList } from '../components/Encounter';
 
 interface Encounter { difficulty: string; adjusted_xp: number; base_xp: number; reasons: string[]; method: string;
   thresholds: Record<string, number>; scaling: { label: string; difficulty: string }[] }
@@ -153,6 +154,8 @@ function NoCombat() {
     <div className="narrow">
       <h2>No combat running</h2>
       <p className="muted">Say “roll initiative” at the table and the copilot starts it for you, or set it up here.</p>
+      <EncounterList />
+      <h3>Or build a fight</h3>
       <MonsterSearch placeholder="Monsters for this fight…" onPick={(name, count) => setMons((m) => [...m, { name, count }])} />
       <div className="chips" style={{ margin: '10px 0' }}>
         {mons.map((m, i) => <span key={i} className="chip">{m.count} × {m.name}

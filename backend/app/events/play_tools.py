@@ -558,9 +558,36 @@ class AddMonsters(BaseModel):
     cr: Optional[str] = None
 
 
+STATBLOCK_DEFAULTS = {"ac": 12, "hp": 10, "cr": "0", "xp": 0, "init_bonus": 0, "speed": "30 ft.", "actions": [],
+                      "traits": [], "bonus_actions": [], "reactions": [], "legendary_actions": [], "resistances": [],
+                      "vulnerabilities": [], "immunities": [], "condition_immunities": [], "legendary_per_round": 0,
+                      "legendary_resistance": 0}
+
+
+def complete_statblock(sb: dict, source: str) -> dict:
+    out = {**STATBLOCK_DEFAULTS, **{k: v for k, v in sb.items() if v is not None}}
+    out["key"] = out.get("key") or slug(out["name"])
+    out["xp"] = out.get("xp") or cr_xp(out.get("cr") or 0)
+    if out.get("abilities"):
+        out["init_bonus"] = (int(out["abilities"].get("dex", 10)) - 10) // 2
+    out["source"] = out.get("source") or source
+    out["custom"] = source != "srd"
+    return out
+
+
+def lookup_statblock(st: dict, name: str) -> tuple[dict | None, str | None]:
+    """The campaign bestiary (DM-made or from the book) first, then the SRD."""
+    low = name.strip().lower()
+    for key, sb in (st.get("bestiary") or {}).items():
+        if key == slug(name) or sb.get("name", "").lower() == low:
+            return sb, sb.get("origin", "custom")
+    sb = srd.find_monster(name, st["campaign"]["rules_version"])
+    return (sb, "srd") if sb else (None, None)
+
+
 def _monster_events(st: dict, monster: str, count: int, initiative, name, hp, ac=None, cr=None) -> list[NewEvent]:
     version = st["campaign"]["rules_version"]
-    sb = srd.find_monster(monster, version)
+    sb, _src = lookup_statblock(st, monster)
     if sb is None:
         if not hp:
             raise ToolError(f'"{monster}" is not in the SRD; give its HP (and AC) to add it as a custom creature')
@@ -864,8 +891,20 @@ def set_scene(ctx: ToolContext, p: SetScene) -> list[NewEvent]:
     return [NewEvent("scene_set", {"node_id": nid, "title": title}, f"The party is at {title}")]
 
 
+class EncounterMonster(BaseModel):
+    name: str
+    count: int = Field(1, ge=0, le=40)
+
+
+class EncounterEdit(BaseModel):
+    monsters: Optional[list[EncounterMonster]] = None
+    tactics: Optional[str] = None
+    terrain: Optional[str] = None
+
+
 class EditNode(BaseModel):
     node_id: int
+    encounter: Optional[EncounterEdit] = Field(None, description="Monsters (with counts), tactics and terrain for this place")
     title: Optional[str] = None
     body: Optional[str] = None
     kind: Optional[Literal["chapter", "section", "room", "read_aloud", "statblock", "npc", "item", "secret", "hook",
@@ -878,5 +917,82 @@ def edit_adventure_node(ctx: ToolContext, p: EditNode) -> list[NewEvent]:
     fields = p.model_dump(exclude_none=True, exclude={"node_id"})
     if not fields:
         return []
+    if "encounter" in fields:
+        node = ctx.adventure_node(p.node_id) or {}
+        enc = {**(node.get("data") or {}).get("encounter_edit", {}), **fields["encounter"]}
+        if "monsters" in enc:
+            enc["monsters"] = [m for m in enc["monsters"] if m["count"] > 0]
+        fields["encounter"] = enc
     what = "hidden" if fields.get("hidden") else ", ".join(fields)
     return [NewEvent("adventure_edit", {"node_id": p.node_id, "fields": fields}, f"Adventure entry #{p.node_id}: {what}")]
+
+
+# ---------------------------------------------------------------------------
+# Phase 4: stat blocks and encounters
+# ---------------------------------------------------------------------------
+class SaveStatblock(BaseModel):
+    name: str
+    ac: int = Field(12, ge=1, le=30)
+    hp: int = Field(10, ge=1)
+    cr: str = "0"
+    speed: str = "30 ft."
+    hit_dice: str = ""
+    abilities: Optional[dict[str, int]] = None
+    actions: list[dict] = Field(default_factory=list, description='[{"name": "Bite", "desc": "+4 to hit, 1d6+2 piercing"}]')
+    traits: list[dict] = Field(default_factory=list)
+    resistances: list[str] = []
+    immunities: list[str] = []
+    vulnerabilities: list[str] = []
+    condition_immunities: list[str] = []
+    legendary_per_round: int = 0
+    legendary_resistance: int = 0
+    notes: str = ""
+
+
+@tool("save_statblock", "Create or edit a custom stat block in the campaign bestiary (used before the SRD).", SaveStatblock)
+def save_statblock(ctx: ToolContext, p: SaveStatblock) -> list[NewEvent]:
+    data = p.model_dump()
+    data["resistances"] = [x.lower() for x in p.resistances]
+    data["immunities"] = [x.lower() for x in p.immunities]
+    data["vulnerabilities"] = [x.lower() for x in p.vulnerabilities]
+    data["condition_immunities"] = [x.lower() for x in p.condition_immunities]
+    existing, origin = lookup_statblock(ctx.state, p.name)
+    sb = complete_statblock({**data, "origin": "custom"}, "custom")
+    verb = "Updated" if existing and origin != "srd" else "Created"
+    return [NewEvent("statblock_upsert", {"key": sb["key"], "statblock": sb}, f"{verb} stat block: {p.name} (AC {p.ac}, HP {p.hp}, CR {p.cr})")]
+
+
+class StartEncounter(BaseModel):
+    node_id: int = Field(description="Adventure place with an encounter")
+    include_party: bool = True
+
+
+@tool("start_encounter", "Start the fight written for a place in the adventure (its monsters, tactics and scene).", StartEncounter)
+def start_encounter(ctx: ToolContext, p: StartEncounter) -> list[NewEvent]:
+    st = ctx.state
+    node = ctx.adventure_node(p.node_id)
+    if not node:
+        raise ToolError("No such place in the adventure")
+    monsters = [m for m in (node["data"].get("monsters") or []) if m.get("count", 1) > 0]
+    if not monsters:
+        raise ToolError(f"No monsters are listed for {node['title']}")
+    missing = [m["name"] for m in monsters if lookup_statblock(st, m["name"])[0] is None]
+    if missing:
+        raise ToolError(f"Create stat blocks first for: {', '.join(missing)}")
+    evs: list[NewEvent] = []
+    if not st["combat"]["active"]:
+        pcs = [cid for cid, r in st["party"].items() if not r["dead"]] if p.include_party else []
+        evs.append(NewEvent("combat_start", {"pcs": pcs}, ""))
+    sim = _simulate(st, evs)
+    for m in monsters:
+        new = _monster_events(sim, m["name"], m.get("count", 1), None, None, None)
+        evs += new
+        sim = _simulate(st, evs)
+    if node["kind"] in ("room", "section") and st.get("adventure", {}).get("scene") != node["id"]:
+        evs.append(NewEvent("scene_set", {"node_id": node["id"], "title": node["title"]}, ""))
+    notes = [x for x in (node["data"].get("tactics"), node["data"].get("terrain")) if x]
+    if notes:
+        evs.append(NewEvent("prompt_add", {"kind": "tactics", "target": None, "text": f"{node['title']}: " + " · ".join(notes),
+                                           "data": {"node_id": node["id"]}}, ""))
+    evs[0].summary = f"Encounter started: {node['title']} (" + ", ".join(f"{m.get('count', 1)} × {m['name']}" for m in monsters) + ")"
+    return evs

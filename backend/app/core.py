@@ -151,7 +151,8 @@ class Copilot:
     # ------------------------------------------------------------------ tools
     def _ctx(self) -> ToolContext:
         return ToolContext(state=self.log.state, get_line=self.get_line, find_lines=self.find_lines,
-                           scenes=lambda: self.adventures.scenes() if getattr(self, "adventures", None) else [])
+                           scenes=lambda: self.adventures.scenes() if getattr(self, "adventures", None) else [],
+                           adventure_node=lambda i: self.adventures.node(i) if getattr(self, "adventures", None) else None)
 
     async def execute(self, name: str, params: dict, *, actor: str = "dm", source_line_ids: list[int] | None = None,
                       confidence: float | None = None, extra_events: list[NewEvent] | None = None) -> str | None:

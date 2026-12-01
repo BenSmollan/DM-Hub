@@ -324,3 +324,20 @@ button.chip { cursor: pointer; }
 .page-view { background: var(--bg2); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px; }
 .page-view img { max-width: 100%; background: #fff; border-radius: 4px; }
 @media (max-width: 1100px) { .adv-body { grid-template-columns: 1fr; } }
+
+/* encounters (Phase 4) */
+.encounter-editor { display: flex; flex-direction: column; gap: 8px; }
+.enc-rows { display: flex; flex-direction: column; gap: 4px; }
+.enc-row { display: flex; align-items: center; gap: 8px; }
+.enc-count { min-width: 22px; text-align: center; font-size: 1.1rem; }
+.enc-name { font-weight: 600; min-width: 160px; }
+.warn-btn { border-color: var(--warn); color: var(--warn); }
+.enc-diff { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.enc-box { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; background: var(--bg3); }
+.enc-box h4 { margin: 0 0 6px; }
+.encounter-editor label.wide, .statblock-form label { display: flex; flex-direction: column; gap: 2px; font-size: .82rem; color: var(--muted); }
+.encounter-editor label input, .encounter-editor label textarea, .statblock-form input, .statblock-form textarea { color: var(--text); }
+.statblock-form { border: 1px solid var(--accent); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.enc-list { display: flex; flex-direction: column; gap: 6px; margin: 12px 0 20px; }
+.enc-item { background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.enc-item.visited { opacity: .7; }
