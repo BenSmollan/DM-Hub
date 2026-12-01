@@ -50,7 +50,7 @@ function Strip({ game }: { game: GameState }) {
     return (
       <section className="strip">
         <span className="mode">Exploration</span>
-        {game.location && <span>📍 {game.location}</span>}
+        {(game.adventure?.scene_title || game.location) && <span>📍 {game.adventure?.scene_title || game.location}</span>}
         <span className="party-mini">
           {Object.values(game.characters).map((ch) => {
             const p = game.party[ch.id];

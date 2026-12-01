@@ -152,7 +152,8 @@ class Adventures:
     def next_scenes(self, aid: int, node_id: int | None) -> list[dict]:
         """Where the party is likely to go next: linked areas first, then the next places in reading order."""
         nodes = self.nodes(aid)
-        nav = [n for n in nodes if n["kind"] in NAV_KINDS and not n.get("hidden")]
+        nav = [n for n in nodes if n["kind"] in NAV_KINDS and not n.get("hidden")
+               and not re.match(r"(appendix|credits|introduction|running the adventure|conclusion)", n["title"], re.I)]
         by_id = {n["id"]: n for n in nodes}
         visited = set(self.cp.log.state.get("adventure", {}).get("visited", []))
         cur = by_id.get(node_id) if node_id else None

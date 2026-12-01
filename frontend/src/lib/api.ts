@@ -78,6 +78,7 @@ export function connectLive() {
       case 'card': setState((s) => ({ cards: [...s.cards.filter((c) => c.id !== data.id), data].slice(-30) })); break;
       case 'cards': setState({ cards: data }); break;
       case 'reload': loadBootstrap(); break;
+      case 'adventure': window.dispatchEvent(new CustomEvent('dmc-adventure', { detail: data })); break;
     }
   };
   setInterval(() => ws?.readyState === 1 && ws.send('ping'), 20000);

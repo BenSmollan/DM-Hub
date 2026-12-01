@@ -11,6 +11,7 @@ import Placeholder from './panels/Placeholder';
 import CombatPanel from './panels/Combat';
 import PartyPanel from './panels/Party';
 import RulesPanel from './panels/Rules';
+import AdventurePanel from './panels/Adventure';
 
 const TABS = [
   { id: 'live', label: 'Live' },
@@ -79,6 +80,7 @@ export default function App() {
           tab === 'combat' ? <CombatPanel /> :
           tab === 'party' ? <PartyPanel /> :
           tab === 'rules' ? <RulesPanel /> :
+          tab === 'adventure' ? <AdventurePanel /> :
           <Placeholder tab={tab} />}
       </main>
       <Toasts />

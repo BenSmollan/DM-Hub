@@ -111,6 +111,25 @@ final transcript line ──► debounce 0.8 s ──► prefilter (numbers, com
 * **Push-to-talk** commands are transcribed separately; room-mic lines inside a push-to-talk window are kept in the
   transcript but not sent to the listener, so a command is never applied twice.
 
+## Adventure ingestion (Phase 3)
+
+`app/adventure/ingest.py` (pure, testable) → `service.py` (background job, storage, page images) → `llm.py` (optional).
+
+1. **Layout pass** (pdfplumber, MIT): every text line with font size/weight, shaded boxes, large images.
+   The most common size is body text; larger sizes rank into chapter / section / room headings; bold numbered lines
+   ("1. Flooded Nave", "Area 3") are rooms; lines inside shaded boxes are read-aloud text; "Armor Class N" runs are
+   stat blocks (the heading just before becomes the creature's name); paragraphs starting "Treasure"/"Secret" and
+   "Name, a description" introductions become child entries; big images are maps (cropped PNGs).
+2. **Linking**: monsters named in a room ("two sahuagin", "a drowned acolyte") are matched against the SRD and the
+   book's own stat blocks → encounter flags; "area 3" references become links for *what's likely next*.
+3. **Claude pass** (heavy model, structured JSON output, one call per chapter): NPC wants/secrets/voice, encounter
+   tactics, items, hooks; merged without duplicating layout finds.
+4. **Vocabulary**: NPC, place and monster names go to the speech vocabulary (one undoable action).
+
+Parsed rows (`adventure_nodes`) are never edited; DM corrections are `adventure_edit` events and the current scene is
+a `scene_set` event, so both are undoable and replayable. Scanned (image-only) PDFs are reported clearly; OCR is not
+built yet.
+
 ## Speaker identification
 
 Order of evidence for each final line:

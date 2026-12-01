@@ -4,13 +4,17 @@ A quiet, hands-off co-pilot for a Dungeon Master running **in-person D&D 5e**. I
 table, works out who is speaking, and keeps the game state so the DM never has to say *"hold on, let me check that."*
 Players never see it. It never speaks aloud.
 
-> **Status: Phase 2 of 6 (characters, combat and rules).**
+> **Status: Phases 1–3 of 6 built (Phase 3: adventure ingestion).**
 > Phase 1: live transcript with speaker identification, corrections that stick, vocabulary, event log with
 > undo/redo/rewind, command bar (typed or push-to-talk), phone-as-mic, cost tracking and privacy controls.
 > Phase 2: the **listener** tracks combat from what the table says (initiative, damage, healing, conditions,
 > concentration, spell slots, death saves, turns), the **SRD** (2014 + 2024) with cited rules answers, character
 > import (PDF / JSON / D&D Beyond best-effort), Party and Combat panels, and encounter difficulty.
-> Adventure PDFs, maps and recaps arrive in later phases (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)).
+> Phase 3: upload an **adventure PDF** and browse it as chapters, places, encounters, NPCs, secrets, treasure,
+> hooks, read-aloud text, stat blocks and maps, each linked to its page; the copilot tracks **where the party is**
+> from your narration and shows **what's likely next**.
+> Encounter balancing from the book (Phase 4), map pins (Phase 5) and recaps/wiki (Phase 6) are next
+> (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)).
 
 ## Quick start
 
@@ -78,9 +82,16 @@ Without `voice`, speaker ID still works via phone mics and via your corrections 
 8. **Ctrl+K** opens the command bar: *"undo that"*, *"note: the mayor lied"*, *"vocab: Vespera, Saltmere"*,
    *"rewind 5 min"*, *"pause listening"*, *"Grung has 5 HP left"*, *"give Lia inspiration"*. Hold the **🎙** button
    (or the `` ` `` key) to say a command instead; the room mic ignores what you say while holding it.
-9. **Party tab → Add / import character**: the fillable 5e PDF sheet, a JSON export, or a D&D Beyond link
+9. **Adventure tab → Upload adventure PDF.** Parsing runs in the background with a progress bar. Without a Claude key
+   the outline comes from the page layout (headings, shaded read-aloud boxes, stat blocks, numbered rooms, “Name, a
+   description” NPC introductions); with a key, Claude adds NPC motives and secrets, encounter tactics, items and
+   hooks. Click any title or text to correct it, *Hide* wrong entries (both undoable), click a page number to see the
+   original page. Narrate (“you descend into the crypt”, “you head to area 3”) or click **We're here**; the strip at
+   the top shows the likely next places with their monsters, treasure and secrets. **Start this encounter** sends the
+   room's monsters to the Combat tab (SRD stat blocks, or the book's own).
+10. **Party tab → Add / import character**: the fillable 5e PDF sheet, a JSON export, or a D&D Beyond link
    (best effort: it has no official API). You always review and edit the result before it is saved.
-10. **Settings → Privacy & data** shows exactly what goes where, exports a JSON backup, deletes stored audio, and ends
+11. **Settings → Privacy & data** shows exactly what goes where, exports a JSON backup, deletes stored audio, and ends
    the session.
 
 ### Keyboard shortcuts
