@@ -35,6 +35,10 @@ class SayIn(BaseModel):
     diar_label: int | None = None
 
 
+class AcceptIn(BaseModel):
+    option: int | None = None
+
+
 class ListeningIn(BaseModel):
     paused: bool
 
@@ -88,6 +92,32 @@ def create_app(db_url: str | None = None, *, phone: bool | None = None) -> FastA
     @app.post("/api/command")
     async def command(body: CommandIn):
         return await run_command(cp, body.text)
+
+    # ---------------------------------------------------------------- listener: suggestions & cards
+    @app.post("/api/suggestions/{sid}/accept")
+    async def accept(sid: str, body: AcceptIn | None = None):
+        return {"ok": True, "group_id": await cp.accept_suggestion(sid, body.option if body else None)}
+
+    @app.post("/api/suggestions/{sid}/dismiss")
+    async def dismiss(sid: str):
+        return {"ok": True, "group_id": cp.dismiss_suggestion(sid)}
+
+    @app.post("/api/cards/{card_id}/dismiss")
+    async def dismiss_card(card_id: str):
+        cp.listener.dismiss_card(card_id)
+        return {"ok": True}
+
+    @app.post("/api/listener/flush")
+    async def listener_flush():
+        """Process pending lines now (tests, replays)."""
+        if cp.listener.task:
+            cp.listener.task.cancel()
+        await cp.listener.flush()
+        return {"ok": True}
+
+    @app.get("/api/listener/log")
+    async def listener_log():
+        return list(cp.listener.log)
 
     # ---------------------------------------------------------------- rules / SRD / encounters
     @app.get("/api/rules/search")

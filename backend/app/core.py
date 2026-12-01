@@ -65,6 +65,8 @@ class Copilot:
                                   on_result=self.on_result, on_status=self.status_changed, on_bill=self.bill_stt)
         self.audio.audio_dir = env.audio_dir / f"session_{self.session_id}"
         self.audio.start()
+        from .listener import Listener
+        self.listener = Listener(self)
         if self.voice.available:  # warm the encoder so the first line isn't slow
             asyncio.get_running_loop().run_in_executor(None, self.voice._enc)
 
@@ -142,8 +144,8 @@ class Copilot:
     def _ctx(self) -> ToolContext:
         return ToolContext(state=self.log.state, get_line=self.get_line, find_lines=self.find_lines)
 
-    async def execute(self, name: str, params: dict, *, actor: str = "dm",
-                      source_line_ids: list[int] | None = None) -> str | None:
+    async def execute(self, name: str, params: dict, *, actor: str = "dm", source_line_ids: list[int] | None = None,
+                      confidence: float | None = None, extra_events: list[NewEvent] | None = None) -> str | None:
         spec = TOOLS.get(name)
         if spec is None:
             raise ToolError(f"Unknown tool '{name}'")
@@ -158,9 +160,13 @@ class Copilot:
         else:
             ctx = self._ctx()
             evs: list[NewEvent] = spec.fn(ctx, p)
-            if source_line_ids:
-                for e in evs:
+            if evs and extra_events:
+                evs = evs + extra_events
+            for e in evs:
+                if source_line_ids:
                     e.source_line_ids = e.source_line_ids or source_line_ids
+                if confidence is not None:
+                    e.confidence = confidence
             gid = self.log.append(evs, actor=actor, tool=name, session_id=self.session_id) or None
             for fn in ctx.deferred:
                 fn()
@@ -169,6 +175,29 @@ class Copilot:
         if gid:
             self._after_change(gid)
         return gid
+
+    def log_append(self, evs: list[NewEvent], *, actor: str, tool: str) -> str | None:
+        gid = self.log.append(evs, actor=actor, tool=tool, session_id=self.session_id) or None
+        if gid:
+            self._after_change(gid)
+        return gid
+
+    async def accept_suggestion(self, sid: str, option: int | None = None) -> str | None:
+        sug = self.log.state["suggestions"].get(sid)
+        if not sug:
+            raise ToolError("That suggestion is no longer open")
+        params = sug["options"][option]["params"] if option is not None and sug.get("options") else sug["params"]
+        resolve = [NewEvent("suggestion_resolve", {"id": sid, "outcome": "accepted"}, "")]
+        gid = await self.execute(sug["tool"], params, actor="dm", source_line_ids=sug.get("line_ids"), extra_events=resolve)
+        if not gid:  # the tool had nothing to do any more: just close the card
+            gid = self.log_append(resolve, actor="dm", tool="dismiss_suggestion")
+        return gid
+
+    def dismiss_suggestion(self, sid: str) -> str | None:
+        if sid not in self.log.state["suggestions"]:
+            return None
+        return self.log_append([NewEvent("suggestion_resolve", {"id": sid, "outcome": "dismissed"}, "")],
+                               actor="dm", tool="dismiss_suggestion")
 
     def _after_change(self, gid: str) -> None:
         group = next((g for g in reversed(self.log.groups()) if g["group_id"] == gid), None)
@@ -245,6 +274,8 @@ class Copilot:
             while len(self.line_emb) > 1000:
                 self.line_emb.popitem(last=False)
         self.hub.send("line", line)
+        if getattr(self, "listener", None):
+            self.listener.on_line(line)
         return line
 
     # ------------------------------------------------------------------ audio → transcript
@@ -356,6 +387,7 @@ class Copilot:
             "cost": {"session_usd": round(self.session_cost, 4), "cap_usd": s["spend_cap_usd"]},
             "voice": self.voice_summary(),
             "phone_enabled": env.phone_enabled,
+            "listener": self.listener.status() if getattr(self, "listener", None) else {},
         }
 
     def status_changed(self) -> None:
@@ -474,6 +506,7 @@ class Copilot:
         return {"campaign_id": self.campaign_id, "session": self.session_info(), "state": self.log.state,
                 "lines": self.recent_lines(300), "actions": [g for g in self.log.groups()[-50:]],
                 "settings": self.public_settings(), "status": self.status(), "providers": PROVIDERS,
+                "cards": list(self.listener.cards),
                 "tools": sorted(TOOLS)}
 
 

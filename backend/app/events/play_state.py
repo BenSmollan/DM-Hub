@@ -389,6 +389,21 @@ def _turn_advance(s, p):
         _start_of_turn(s, cb["current"], p.get("_id"))
 
 
+@reducer("turn_set")
+def _turn_set(s, p):
+    init_play_state(s)
+    cb = s["combat"]
+    if not cb["active"] or p["target"] not in cb["combatants"]:
+        return
+    s["prompts"] = {k: v for k, v in s["prompts"].items() if v["kind"] not in TURN_SCOPED_PROMPTS}
+    full = turn_order(s)
+    if cb["current"] in full and p["target"] in full and full.index(p["target"]) < full.index(cb["current"]):
+        cb["round"] += 1  # jumping "backwards" in the order means a new round started
+    cb["current"] = p["target"]
+    cb["round"] = max(1, cb["round"])
+    _start_of_turn(s, p["target"], p.get("_id"))
+
+
 def _start_of_turn(s: dict, cid: str, eid) -> None:
     cb = s["combat"]
     c = cb["combatants"][cid]

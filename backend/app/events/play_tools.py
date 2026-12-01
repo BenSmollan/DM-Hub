@@ -67,6 +67,21 @@ def resolve_creature(ctx: ToolContext, ref: str, *, alive_only: bool = True) -> 
     for cid, c in cs.items():
         if c["name"].lower() == low:
             return cid
+    rel = re.match(r"^(other|remaining|last|closest|nearest|wounded|injured|big|small|biggest|smallest)\s+(.+)$", low)
+    if rel:  # "the other goblin": the only one still standing (or the most hurt for "wounded")
+        word, base = rel.groups()
+        base_s = base[:-1] if base.endswith("s") and not base.endswith("ss") else base
+        pool = [(cid, c) for cid, c in cs.items() if c.get("kind") != "pc" and not c.get("defeated")
+                and (c.get("base", "").lower() in (base, base_s) or base_s in c["name"].lower())]
+        if word in ("wounded", "injured") and pool:
+            pool.sort(key=lambda x: x[1]["hp"] / max(1, x[1]["max_hp"]))
+            if len(pool) == 1 or pool[0][1]["hp"] / max(1, pool[0][1]["max_hp"]) < pool[1][1]["hp"] / max(1, pool[1][1]["max_hp"]):
+                return pool[0][0]
+        if len(pool) == 1:
+            return pool[0][0]
+        if pool:
+            raise Ambiguous(raw, [c["name"] for _, c in pool])
+        low = base
     # "goblin 2", "goblin two", "second goblin", "goblin number 2"
     m = re.match(r"^(?:(first|second|third|fourth|fifth|sixth)\s+)?(.+?)(?:\s+(?:number\s+)?(\d+|one|two|three|four|five|six))?$", low)
     ordinal = None
@@ -287,11 +302,11 @@ def set_hp(ctx: ToolContext, p: SetHP) -> list[NewEvent]:
     if r is None:
         raise ToolError("No hit points tracked for that creature")
     parts = []
-    if p.hp is not None:
+    if p.hp is not None and (p.hp != r["hp"] or r.get("dead")):
         parts.append(f"HP {r['hp']} → {p.hp}")
-    if p.max_hp is not None:
+    if p.max_hp is not None and p.max_hp != r["max_hp"]:
         parts.append(f"max HP {r['max_hp']} → {p.max_hp}")
-    if p.temp_hp is not None:
+    if p.temp_hp is not None and p.temp_hp != r.get("temp_hp", 0):
         parts.append(f"temp HP {p.temp_hp}")
     if not parts:
         return []
@@ -607,7 +622,15 @@ class SetInitiative(BaseModel):
 @tool("set_initiative", "Record an initiative roll (total).", SetInitiative)
 def set_initiative(ctx: ToolContext, p: SetInitiative) -> list[NewEvent]:
     st = ctx.state
-    cid = resolve_creature(ctx, p.target)
+    try:
+        cid = resolve_creature(ctx, p.target)
+    except Ambiguous as e:  # "the goblins got 14" with group initiative: one roll for the whole group
+        cs = st["combat"]["combatants"].values()
+        groups = {c.get("group") for c in cs if c["name"] in e.options}
+        if len(groups) == 1 and None not in groups and st["combat"].get("group_initiative", True):
+            cid = next(c["id"] for c in cs if c["name"] in e.options)
+        else:
+            raise
     evs: list[NewEvent] = []
     if cid not in st["combat"]["combatants"]:
         if cid in st["characters"] and st["combat"]["active"]:
@@ -641,6 +664,19 @@ def next_turn(ctx: ToolContext, p: Empty) -> list[NewEvent]:
     if missing and st["combat"]["current"] is None:
         txt += f" (no initiative yet: {', '.join(missing)})"
     return [NewEvent("turn_advance", {}, txt)]
+
+
+@tool("set_turn", "Jump straight to a specific creature's turn (the DM called someone out of order).", Target)
+def set_turn(ctx: ToolContext, p: Target) -> list[NewEvent]:
+    st = ctx.state
+    if not st["combat"]["active"]:
+        raise ToolError("No combat running")
+    cid = resolve_creature(ctx, p.target)
+    if cid not in st["combat"]["combatants"]:
+        raise ToolError(f"{creature_name(st, cid)} isn't in the fight")
+    if st["combat"]["current"] == cid:
+        return []
+    return [NewEvent("turn_set", {"target": cid}, f"{creature_name(st, cid)}'s turn")]
 
 
 @tool("previous_turn", "Go back to the previous turn.", Empty)

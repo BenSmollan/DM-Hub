@@ -76,6 +76,10 @@ RUNTIME_DEFAULTS: dict = {
     },
     # Voice identification
     "voice_match_threshold": 0.75,
+    # Listener (Phase 2)
+    "listener_mode": "auto",             # auto (Claude if a key is set, else offline rules) | rules | off
+    "auto_apply_confidence": 0.85,       # at or above: apply automatically with Undo; below: "Apply?" card
+    "listener_debounce_s": 0.8,
     # Optional nudges (Phase 6)
     "spotlight_nudges": False,
 }

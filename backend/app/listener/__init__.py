@@ -1,0 +1,204 @@
+"""The listener: turns finished transcript lines into game events, suggestions and reference cards.
+
+Flow per batch of new lines (debounced ~0.8 s so a burst of speech costs one call):
+  prefilter → extractor (Claude when configured, offline rules otherwise or on failure)
+  → each candidate: confidence ≥ threshold ? auto-apply (Undo-able) : "Apply?" suggestion
+  → reference cards (rules questions, spells cast, conditions applied).
+"""
+from __future__ import annotations
+
+import asyncio
+import itertools
+import logging
+import re
+import time
+from collections import deque
+from dataclasses import asdict
+from typing import TYPE_CHECKING
+
+from .. import srd
+from ..events.log import NewEvent
+from ..events.play_tools import Ambiguous
+from ..events.tools import TOOLS, ToolError
+from .heuristics import Candidate, Card, Extractor, all_monsters_down
+
+if TYPE_CHECKING:
+    from ..core import Copilot
+
+log = logging.getLogger(__name__)
+_card_ids = itertools.count(1)
+
+RELEVANT = re.compile(
+    r"\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|"
+    r"eighteen|nineteen|twenty|thirty|forty|fifty)\b|damage|heal|hit|initiative|turn|cast|spell|slot|concentrat|save|"
+    r"prone|poison|stun|frighten|charm|grappl|restrain|blind|deaf|paraly|petrif|invisib|unconscious|exhaust|incapacit|"
+    r"inspiration|rest|legendary|recharge|reaction|dead|dies|down|combat|fight|attack|\?|stand|stood|temp", re.I)
+
+
+class Listener:
+    def __init__(self, cp: "Copilot"):
+        self.cp = cp
+        self.pending: list[dict] = []
+        self.task: asyncio.Task | None = None
+        self.cards: deque[dict] = deque(maxlen=30)
+        self.log: deque[dict] = deque(maxlen=200)   # what the listener decided, for debugging/replay
+        self.lock = asyncio.Lock()
+        self.last_error = ""
+        self.mode_used = ""
+        self._end_suggested_for = None
+
+    # ---------------------------------------------------------------- intake
+    def on_line(self, line: dict) -> None:
+        if self.cp.settings().get("listener_mode", "auto") == "off":
+            return
+        self.pending.append(line)
+        if self.task is None or self.task.done():
+            self.task = asyncio.create_task(self._debounced())
+
+    async def _debounced(self) -> None:
+        await asyncio.sleep(self.cp.settings().get("listener_debounce_s", 0.8))
+        await self.flush()
+
+    async def flush(self) -> None:
+        async with self.lock:
+            while self.pending:
+                batch, self.pending = self.pending, []
+                try:
+                    await self.process(batch)
+                except Exception:
+                    log.exception("listener batch failed")
+
+    # ---------------------------------------------------------------- processing
+    async def process(self, new_lines: list[dict]) -> None:
+        cp = self.cp
+        st = cp.log.state
+        relevant = [ln for ln in new_lines if RELEVANT.search(ln["text"])]
+        if not relevant and not st["combat"]["active"]:
+            return
+        ids = {ln["id"] for ln in new_lines}
+        context = [ln for ln in cp.recent_lines(30) if ln["id"] not in ids and ln["id"] < min(ids)][-20:]
+        version = st["campaign"]["rules_version"]
+        recent_targets = []
+        for e in reversed(cp.log.events[-60:]):
+            t = e["payload"].get("target") if isinstance(e.get("payload"), dict) else None
+            if t and e["type"] in ("damage", "heal", "condition_set", "hp_set") and t not in recent_targets:
+                recent_targets.append(t)
+        ex = Extractor(st, version, recent_targets=recent_targets)
+        cands, cards = ex.extract(new_lines, context)
+        mode = cp.settings().get("listener_mode", "auto")
+        from ..config import env
+        if mode == "auto" and env.anthropic_api_key and relevant and not cp.audio.paused:
+            try:
+                from .llm import llm_extract
+                llm_cands, questions = await llm_extract(cp, new_lines, context)
+                cands = llm_cands          # the model sees everything the rules saw, and more
+                self.mode_used, self.last_error = "llm", ""
+                for q in questions:
+                    hits = srd.search(q["search"], version=version, kinds=["rule", "condition", "spell"], limit=3)
+                    if hits and not any(c.kind == "rule" for c in cards):
+                        h = hits[0]
+                        cards.append(Card("rule", h["name"], h["text"], h["source"], q.get("line_id"), h["version_note"],
+                                          f"{h['kind']}:{h['key']}", [{"name": x["name"], "kind": x["kind"], "key": x["key"]} for x in hits[1:]]))
+            except Exception as e:  # network/LLM trouble: the offline rules already ran
+                self.mode_used, self.last_error = "rules (LLM failed)", f"{type(e).__name__}: {e}"
+                log.warning("listener LLM failed, using offline rules: %s", e)
+        else:
+            self.mode_used = "rules"
+        for c in cands:
+            await self.apply(c)
+        for card in cards:
+            self.add_card(card)
+        st = cp.log.state
+        if st["combat"]["active"] and all_monsters_down(st) and self._end_suggested_for != id(st["combat"]["combatants"]):
+            if not any(s["tool"] == "end_combat" for s in st["suggestions"].values()):
+                await self.suggest(Candidate("end_combat", {}, 0.7, [new_lines[-1]["id"]], "every monster is down"))
+            self._end_suggested_for = id(st["combat"]["combatants"])
+
+    async def apply(self, c: Candidate) -> None:
+        cp = self.cp
+        threshold = cp.settings().get("auto_apply_confidence", 0.85)
+        spec = TOOLS.get(c.tool)
+        if spec is None:
+            return
+        entry = {"ts": time.time(), "tool": c.tool, "params": c.params, "confidence": c.confidence,
+                 "line_ids": c.line_ids, "reason": c.reason}
+        try:
+            spec.params.model_validate(c.params)
+        except Exception as e:
+            self.log.append(entry | {"outcome": f"invalid: {e}"})
+            return
+        if c.confidence >= threshold and not c.options:
+            try:
+                gid = await cp.execute(c.tool, c.params, actor="auto", source_line_ids=c.line_ids, confidence=c.confidence)
+                self.log.append(entry | {"outcome": "applied" if gid else "no change", "group_id": gid})
+                if gid and c.tool == "set_condition" and c.params.get("active", True):
+                    self.condition_card(c.params["condition"], c.line_ids)
+                return
+            except Ambiguous as e:
+                c.options = [{"label": o, "params": {"target": o}} for o in e.options]
+                c.reason += f" ({e})"
+            except ToolError as e:
+                self.log.append(entry | {"outcome": f"rejected: {e}"})
+                return
+        await self.suggest(c)
+        self.log.append(entry | {"outcome": "suggested"})
+
+    async def suggest(self, c: Candidate) -> str | None:
+        """Queue an "Apply?" card. The preview text comes from a dry run of the tool."""
+        cp = self.cp
+        spec = TOOLS[c.tool]
+        opts = []
+        for o in (c.options or [None]):
+            params = {**c.params, **(o["params"] if o else {})}
+            try:
+                evs = spec.fn(cp._ctx(), spec.params.model_validate(params)) if spec.fn else []
+                preview = next((e.summary for e in evs if e.summary), c.tool.replace("_", " "))
+                opts.append({"label": o["label"] if o else "", "params": params, "preview": preview})
+            except Ambiguous as e:
+                for name in e.options:
+                    p2 = {**params, "target": name}
+                    try:
+                        evs = spec.fn(cp._ctx(), spec.params.model_validate(p2))
+                        opts.append({"label": name, "params": p2, "preview": evs[0].summary})
+                    except ToolError:
+                        pass
+            except ToolError as e:
+                log.info("suggestion dropped (%s): %s", c.tool, e)
+            except Exception:
+                log.exception("preview failed")
+        if not opts:
+            return None
+        if c.tool == "end_combat" and not opts[0]["preview"]:
+            opts[0]["preview"] = "End combat"
+        payload = {"tool": c.tool, "params": opts[0]["params"], "options": opts if len(opts) > 1 else [],
+                   "preview": opts[0]["preview"], "reason": c.reason, "confidence": c.confidence, "line_ids": c.line_ids}
+        label = opts[0]["preview"] if len(opts) == 1 else f"{c.tool.replace('_', ' ')}: {', '.join(o['label'] for o in opts)}?"
+        return cp.log_append([NewEvent("suggestion_add", payload, f"Suggested: {label}", confidence=c.confidence,
+                                       source_line_ids=c.line_ids)], actor="auto", tool="suggest")
+
+    # ---------------------------------------------------------------- cards
+    def add_card(self, card: Card) -> None:
+        if any(c["key"] == card.key and time.time() - c["ts"] < 120 for c in self.cards):
+            return  # same card shown in the last two minutes
+        d = asdict(card) | {"id": f"c{next(_card_ids)}", "ts": time.time()}
+        self.cards.append(d)
+        self.cp.hub.send("card", d)
+
+    def condition_card(self, condition: str, line_ids: list[int]) -> None:
+        version = self.cp.log.state["campaign"]["rules_version"]
+        e = srd.get_entry("condition", condition, version)
+        if e:
+            self.add_card(Card("condition", e["name"], e["text"], e["source"], line_ids[0] if line_ids else None,
+                               e["version_note"], f"condition:{e['key']}"))
+
+    def dismiss_card(self, card_id: str) -> None:
+        for c in list(self.cards):
+            if c["id"] == card_id:
+                self.cards.remove(c)
+        self.cp.hub.send("cards", list(self.cards))
+
+    def status(self) -> dict:
+        from ..config import env
+        mode = self.cp.settings().get("listener_mode", "auto")
+        return {"mode": mode, "llm": bool(env.anthropic_api_key) and mode == "auto", "last_used": self.mode_used,
+                "last_error": self.last_error, "pending": len(self.pending)}

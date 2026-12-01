@@ -4,7 +4,9 @@
 
 Each JSONL row: {"t": seconds, "speaker": person id/name (optional), "label": diarization label, "text": ...}.
 Rows without "speaker" are attributed the way the room mic would be (unknown until taught).
-Phase 2 adds the listener; this script will then also print the events it extracts.
+After each line the listener runs; the script prints what it applied (AUTO), what it only
+suggested (SUGGEST), and any reference cards, then the final party/combat state.
+Uses Claude when ANTHROPIC_API_KEY is set, the offline rules otherwise.
 """
 from __future__ import annotations
 
@@ -33,23 +35,44 @@ def main() -> None:
     app = create_app(f"sqlite:///{os.environ['DMC_DATA_DIR']}/replay.db", phone=False)
     with TestClient(app) as c:
         half = len(rows) // 2
+        shown: set = set()
         for i, r in enumerate(rows):
             if i == half:
                 for f in args.fix:
                     heard, correct = f.split("=", 1)
                     c.post("/api/tools/add_replacement", json={"heard": heard, "correct": correct})
                     print(f"   ── DM taught: “{heard}” → “{correct}”")
-            c.post("/api/dev/say", json={"text": r["text"], "person": r.get("speaker"), "channel": "replay",
-                                         "diar_label": r.get("label")})
-        people = c.get("/api/state").json()["people"]
-        for ln in c.get("/api/transcript").json():
+            ln = c.post("/api/dev/say", json={"text": r["text"], "person": r.get("speaker"), "channel": "replay",
+                                              "diar_label": r.get("label")}).json()
+            c.post("/api/listener/flush")
+            people = c.get("/api/state").json()["people"]
             who = people.get(ln["speaker_id"] or "", {}).get("name", "Unknown")
             fixed = "  (auto-fixed)" if ln["text"] != ln["raw_text"] else ""
-            print(f"#{ln['id']:<3} {who:<10} {ln['text']}{fixed}")
-        print("\nActions:")
-        for g in c.get("/api/actions").json():
-            if g["summaries"] and g["tool"] != "seed":
-                print(f"  {g['actor']:<7} {'; '.join(g['summaries'])}")
+            print(f"#{ln['id']:<3} {who:<9} {ln['text']}{fixed}")
+            for g in c.get("/api/actions?limit=30").json():
+                if ln["id"] in g["source_line_ids"] and g["summaries"] and g["group_id"] not in shown:
+                    shown.add(g["group_id"])
+                    tag = "SUGGEST" if g["tool"] == "suggest" else "AUTO" if g["actor"] == "auto" else g["actor"].upper()
+                    print(f"      ⚡ {tag:<8} {'; '.join(g['summaries'])}")
+            for card in c.get("/api/bootstrap").json()["cards"]:
+                if card["id"] not in shown:
+                    shown.add(card["id"])
+                    print(f"      📖 {card['kind'].upper():<8} {card['title']}: {card['body'][:110].strip()}… [{card['source']}]")
+        st = c.get("/api/state").json()
+        if st["combat"]["combatants"] or st["party"]:
+            print("\nState:")
+            for cid, p in st["party"].items():
+                conds = ", ".join(x["name"] for x in p["conditions"])
+                print(f"  {st['characters'][cid]['name']:<18} HP {p['hp']}/{p['max_hp']}"
+                      f"{' conc: ' + p['concentration']['spell'] if p['concentration'] else ''}"
+                      f"{' [' + conds + ']' if conds else ''}{' ★' if p['inspiration'] else ''}"
+                      f"{' slots used ' + str(p['slots_used']) if p['slots_used'] else ''}")
+            cb = st["combat"]
+            for cid, m in cb["combatants"].items():
+                if m.get("kind") == "monster":
+                    print(f"  {m['name']:<18} HP {m['hp']}/{m['max_hp']} init {m.get('initiative')}{' (down)' if m.get('defeated') else ''}")
+            print(f"  combat: {'round ' + str(cb['round']) + ', current ' + str(cb['current']) if cb['active'] else 'not active'}")
+            print(f"  open suggestions: {[s['preview'] for s in st['suggestions'].values()]}")
 
 
 if __name__ == "__main__":
