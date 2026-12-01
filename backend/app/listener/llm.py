@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 LISTENER_TOOLS = ["apply_damage", "heal", "set_hp", "set_temp_hp", "set_condition", "set_concentration", "death_save",
                   "set_initiative", "start_combat", "add_monsters", "next_turn", "set_turn", "end_combat", "use_spell_slot",
                   "use_resource", "set_inspiration", "use_legendary_action", "use_legendary_resistance", "set_recharge",
-                  "use_reaction", "rest", "move_party", "dismiss_prompt"]
+                  "use_reaction", "rest", "move_party", "dismiss_prompt", "set_scene"]
 
 
 def _tool_reference() -> str:
@@ -101,7 +101,11 @@ def build_context(cp: "Copilot", new_lines: list[dict], context: list[dict]) -> 
 
     actions = [f"{'; '.join(g['summaries'])} (lines {g['source_line_ids']})" for g in cp.log.groups()[-12:]
                if g["actor"] == "auto" and not g["undone"] and g["summaries"]]
+    scenes = [{"id": i, "title": t} for i, t in cp.adventures.scenes()][:80]
+    adv = st.get("adventure", {})
     return (f"<state>\npeople: {json.dumps(people)}\nparty: {json.dumps(party)}\n"
+            f"adventure places (use set_scene with the id when the DM narrates the party arriving): {json.dumps(scenes)}\n"
+            f"current place: {adv.get('scene_title') or 'unknown'}\n"
             f"combat: {json.dumps(combat_snapshot(st))}\nopen prompts: {json.dumps(prompts)}\n</state>\n"
             f"<recent_actions>\n" + "\n".join(actions or ["(none)"]) + "\n</recent_actions>\n"
             "<transcript>\n" + "\n".join(fmt(x) for x in context + new_lines) + "\n</transcript>\n"

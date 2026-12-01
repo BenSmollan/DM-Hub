@@ -1,7 +1,9 @@
 """HTTP/WebSocket API. Bound to localhost: only the DM's laptop can reach it."""
 from __future__ import annotations
 
+import asyncio
 import logging
+import re
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -159,6 +161,54 @@ def create_app(db_url: str | None = None, *, phone: bool | None = None) -> FastA
         except ImportError_ as e:
             return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
 
+    # ---------------------------------------------------------------- adventures (Phase 3)
+    @app.post("/api/adventures")
+    async def upload_adventure(request: Request):
+        try:
+            aid = cp.adventures.create(request.headers.get("x-filename", "adventure.pdf"), await request.body())
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"ok": True, "id": aid}
+
+    @app.get("/api/adventures")
+    async def list_adventures():
+        return cp.adventures.list()
+
+    @app.get("/api/adventures/{aid}")
+    async def adventure_outline(aid: int):
+        adv = next((a for a in cp.adventures.list() if a["id"] == aid), None)
+        if not adv:
+            raise HTTPException(404, "No such adventure")
+        a = cp.log.state.get("adventure", {})
+        return {"adventure": adv, "nodes": cp.adventures.nodes(aid), "scene": a.get("scene"),
+                "visited": a.get("visited", []), "next": cp.adventures.next_scenes(aid, a.get("scene"))}
+
+    @app.get("/api/adventures/{aid}/next")
+    async def adventure_next(aid: int, node: int | None = None):
+        return cp.adventures.next_scenes(aid, node or cp.log.state.get("adventure", {}).get("scene"))
+
+    @app.get("/api/adventures/{aid}/page/{page}.png")
+    async def adventure_page(aid: int, page: int):
+        try:
+            return FileResponse(await asyncio.to_thread(cp.adventures.page_png, aid, page), media_type="image/png")
+        except (ValueError, FileNotFoundError) as e:
+            raise HTTPException(404, str(e))
+
+    @app.get("/api/adventures/{aid}/images/{name}")
+    async def adventure_image(aid: int, name: str):
+        from .adventure.service import adv_dir
+        if not re.fullmatch(r"[\w-]+\.png", name):
+            raise HTTPException(404, "Not found")
+        f = (adv_dir(aid) / "images" / name).resolve()
+        if not f.is_file() or (adv_dir(aid) / "images").resolve() not in f.parents:
+            raise HTTPException(404, "Not found")
+        return FileResponse(f)
+
+    @app.delete("/api/adventures/{aid}")
+    async def delete_adventure(aid: int):
+        cp.adventures.delete(aid)
+        return {"ok": True}
+
     # ---------------------------------------------------------------- rules / SRD / encounters
     @app.get("/api/rules/search")
     async def rules_search(q: str, kind: str | None = None, limit: int = 10):
@@ -274,6 +324,8 @@ def create_app(db_url: str | None = None, *, phone: bool | None = None) -> FastA
 
         @app.get("/{path:path}", include_in_schema=False)
         async def spa(path: str):
+            if path.startswith(("api/", "ws/")):
+                raise HTTPException(404, "Not found")
             f = FRONTEND_DIST / path
             if path and f.is_file() and FRONTEND_DIST in f.resolve().parents:
                 return FileResponse(f)

@@ -68,6 +68,8 @@ class Copilot:
         self.audio.start()
         from .listener import Listener
         self.listener = Listener(self)
+        from .adventure.service import Adventures
+        self.adventures = Adventures(self)
         if self.voice.available:  # warm the encoder so the first line isn't slow
             asyncio.get_running_loop().run_in_executor(None, self.voice._enc)
 
@@ -143,7 +145,8 @@ class Copilot:
 
     # ------------------------------------------------------------------ tools
     def _ctx(self) -> ToolContext:
-        return ToolContext(state=self.log.state, get_line=self.get_line, find_lines=self.find_lines)
+        return ToolContext(state=self.log.state, get_line=self.get_line, find_lines=self.find_lines,
+                           scenes=lambda: self.adventures.scenes() if getattr(self, "adventures", None) else [])
 
     async def execute(self, name: str, params: dict, *, actor: str = "dm", source_line_ids: list[int] | None = None,
                       confidence: float | None = None, extra_events: list[NewEvent] | None = None) -> str | None:
@@ -487,6 +490,9 @@ class Copilot:
                 "Anthropic Claude API" if env.anthropic_api_key else "nowhere (no API key)",
              "leaves_laptop": bool(env.anthropic_api_key)},
             {"what": "Voice fingerprints (enrollment)", "goes_to": "this laptop only", "leaves_laptop": False},
+            {"what": "Uploaded adventure PDFs", "goes_to": ("this laptop; the text is sent to the Anthropic Claude API to "
+                                                            "build the outline") if env.anthropic_api_key else "this laptop only",
+             "leaves_laptop": bool(env.anthropic_api_key)},
             {"what": "Transcript, events, notes, settings", "goes_to": f"this laptop ({env.data_dir})", "leaves_laptop": False},
             {"what": "Raw session audio", "goes_to": "this laptop" if s["keep_audio"] else "not stored",
              "leaves_laptop": False},

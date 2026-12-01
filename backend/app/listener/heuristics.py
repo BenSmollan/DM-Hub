@@ -60,8 +60,10 @@ def _names(st: dict) -> list[str]:
 
 
 class Extractor:
-    def __init__(self, state: dict, version: str, auto_threshold: float = 0.85, recent_targets: list[str] | None = None):
+    def __init__(self, state: dict, version: str, auto_threshold: float = 0.85, recent_targets: list[str] | None = None,
+                 scenes: list[tuple[int, str]] | None = None):
         self.st = state
+        self.scenes = scenes or []
         self.recent_targets = recent_targets or []   # creature ids most recently acted on, newest first
         self.version = version
         names = _names(state)
@@ -194,7 +196,7 @@ class Extractor:
                 continue
             for fn in (self._roll_initiative, self._initiative, self._damage, self._heal, self._hp_set, self._temp,
                        self._conditions, self._spells, self._concentration, self._death_save, self._turn,
-                       self._inspiration, self._rest, self._end):
+                       self._inspiration, self._rest, self._end, self._scene):
                 try:
                     cands += fn(ln, t, low, seen_ctx)
                 except re.error:
@@ -523,6 +525,26 @@ class Extractor:
         if self.st["combat"]["active"] and self.is_dm(ln) and re.search(
                 r"\b(?:combat is over|end(?:s|ing)? (?:of )?(?:the )?combat|the fight is over|that'?s the end of the fight)\b", low):
             return [self._c("end_combat", {}, 0.88, ln, "the DM ended the fight")]
+        return []
+
+    def _scene(self, ln, t, low, ctx):
+        """The DM narrating the party into a place from the adventure ("you descend into the crypt")."""
+        if not self.scenes or not self.is_dm(ln) or self.st["combat"]["active"]:
+            return []
+        move = re.search(r"\b(?:you|the party|we)\s+(?:\w+\s+)?(?:enter|enters|go|head|arrive|reach|climb|descend|step|walk|"
+                         r"make your way|come|return|wade|push|follow|find yourselves|are now|cross)\w*\b|\bback (?:in|at|to)\b", low)
+        if not move:
+            return []
+        tail = low[move.start():]
+        m = re.search(r"\b(?:area|room)\s+([a-z]?\d{1,3}[a-z]?)\b", tail)
+        cur = self.st.get("adventure", {}).get("scene")
+        for nid, title in self.scenes:
+            tl = title.lower()
+            name = re.sub(r"^(?:(?:area|room)\s+)?[a-z]?\d{1,3}[a-z]?[.:)]\s*", "", tl).strip()
+            hit = (m and re.match(rf"^(?:(?:area|room)\s+)?{re.escape(m.group(1))}[.:)]", tl)) or \
+                (len(name) >= 4 and re.search(rf"\b{re.escape(name)}\b", tail))
+            if hit and nid != cur:
+                return [self._c("set_scene", {"scene": str(nid)}, 0.88, ln, f"the DM narrated the party into {title}")]
         return []
 
     # ---------------------------------------------------------------- reference cards

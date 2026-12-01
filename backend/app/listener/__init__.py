@@ -32,7 +32,8 @@ RELEVANT = re.compile(
     r"\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|"
     r"eighteen|nineteen|twenty|thirty|forty|fifty)\b|damage|heal|hit|initiative|turn|cast|spell|slot|concentrat|save|"
     r"prone|poison|stun|frighten|charm|grappl|restrain|blind|deaf|paraly|petrif|invisib|unconscious|exhaust|incapacit|"
-    r"inspiration|rest|legendary|recharge|reaction|dead|dies|down|combat|fight|attack|\?|stand|stood|temp", re.I)
+    r"inspiration|rest|legendary|recharge|reaction|dead|dies|down|combat|fight|attack|\?|stand|stood|temp|"
+    r"enter|arrive|descend|climb|wade|head|reach|step|walk|area|room|door|return|cross|make your way", re.I)
 
 
 class Listener:
@@ -83,7 +84,7 @@ class Listener:
             t = e["payload"].get("target") if isinstance(e.get("payload"), dict) else None
             if t and e["type"] in ("damage", "heal", "condition_set", "hp_set") and t not in recent_targets:
                 recent_targets.append(t)
-        ex = Extractor(st, version, recent_targets=recent_targets)
+        ex = Extractor(st, version, recent_targets=recent_targets, scenes=cp.adventures.scenes())
         cands, cards = ex.extract(new_lines, context)
         mode = cp.settings().get("listener_mode", "auto")
         from ..config import env

@@ -10,6 +10,7 @@ os.environ["DMC_VOICE_ID"] = "0"           # keep tests fast; voice ID is exerci
 os.environ["ANTHROPIC_API_KEY"] = ""
 os.environ["DEEPGRAM_API_KEY"] = ""
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import pytest  # noqa: E402
 

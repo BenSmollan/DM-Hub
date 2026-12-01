@@ -532,3 +532,31 @@ def _suggestion_resolve(s, p):
 def _location_set(s, p):
     init_play_state(s)
     s["location"] = p["location"]
+
+
+# ---------------------------------------------------------------------------
+# Adventure (Phase 3)
+# ---------------------------------------------------------------------------
+def _adv(s: dict) -> dict:
+    return s.setdefault("adventure", {"active": None, "scene": None, "scene_title": "", "visited": [], "edits": {}})
+
+
+@reducer("adventure_activate")
+def _adventure_activate(s, p):
+    _adv(s)["active"] = p["id"]
+
+
+@reducer("adventure_edit")
+def _adventure_edit(s, p):
+    a = _adv(s)
+    a["edits"][str(p["node_id"])] = {**a["edits"].get(str(p["node_id"]), {}), **p["fields"]}
+
+
+@reducer("scene_set")
+def _scene_set(s, p):
+    a = _adv(s)
+    a["scene"], a["scene_title"] = p["node_id"], p["title"]
+    if p["node_id"] not in a["visited"]:
+        a["visited"].append(p["node_id"])
+    init_play_state(s)
+    s["location"] = p["title"]

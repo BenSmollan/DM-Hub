@@ -820,3 +820,63 @@ def combat_snapshot(st: dict) -> dict:
                     "concentration": (r.get("concentration") or {}).get("spell"),
                     "down": bool(c.get("defeated") or r.get("dead") or (c.get("kind") == "pc" and r.get("hp") == 0))})
     return {"active": cb["active"], "round": cb["round"], "current": cb["current"], "order": out}
+
+
+# ---------------------------------------------------------------------------
+# Adventure (Phase 3)
+# ---------------------------------------------------------------------------
+def _scene_title(t: str) -> str:
+    return re.sub(r"^(?:(?:area|room)\s+)?[A-Z]?\d{1,3}[a-z]?[.:)]\s*", "", t, flags=re.I).strip()
+
+
+def find_scene(ctx: ToolContext, ref: str) -> tuple[int, str]:
+    scenes = ctx.scenes()
+    if not scenes:
+        raise ToolError("No adventure loaded (upload one in the Adventure tab)")
+    r = str(ref).strip()
+    if r.isdigit() and any(i == int(r) for i, _ in scenes):
+        return next((i, t) for i, t in scenes if i == int(r))
+    low = re.sub(r"^(?:the)\s+", "", r.lower())
+    m = re.match(r"^(?:area|room)\s+([a-z]?\d{1,3}[a-z]?)$", low)
+    for i, t in scenes:
+        tl = t.lower()
+        if m and re.match(rf"^(?:(?:area|room)\s+)?{re.escape(m.group(1))}[.:)]", tl):
+            return i, t
+        if low in (tl, _scene_title(t).lower()):
+            return i, t
+    hits = [(i, t) for i, t in scenes if low and low in _scene_title(t).lower()]
+    if len(hits) == 1:
+        return hits[0]
+    if len(hits) > 1:
+        raise Ambiguous(r, [t for _, t in hits])
+    raise ToolError(f'No place called "{r}" in the adventure')
+
+
+class SetScene(BaseModel):
+    scene: str = Field(description="Adventure location: node id, 'area 3', or its name ('the crypt')")
+
+
+@tool("set_scene", "Mark where the party is in the adventure (drives 'what's likely next').", SetScene)
+def set_scene(ctx: ToolContext, p: SetScene) -> list[NewEvent]:
+    nid, title = find_scene(ctx, p.scene)
+    if ctx.state.get("adventure", {}).get("scene") == nid:
+        return []
+    return [NewEvent("scene_set", {"node_id": nid, "title": title}, f"The party is at {title}")]
+
+
+class EditNode(BaseModel):
+    node_id: int
+    title: Optional[str] = None
+    body: Optional[str] = None
+    kind: Optional[Literal["chapter", "section", "room", "read_aloud", "statblock", "npc", "item", "secret", "hook",
+                           "treasure", "map", "text"]] = None
+    hidden: Optional[bool] = Field(None, description="Hide a wrongly detected entry")
+
+
+@tool("edit_adventure_node", "Correct a parsed adventure entry (title, text, kind) or hide it.", EditNode)
+def edit_adventure_node(ctx: ToolContext, p: EditNode) -> list[NewEvent]:
+    fields = p.model_dump(exclude_none=True, exclude={"node_id"})
+    if not fields:
+        return []
+    what = "hidden" if fields.get("hidden") else ", ".join(fields)
+    return [NewEvent("adventure_edit", {"node_id": p.node_id, "fields": fields}, f"Adventure entry #{p.node_id}: {what}")]
