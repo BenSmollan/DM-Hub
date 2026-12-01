@@ -31,6 +31,7 @@ class ToolContext:
     deferred: list[Callable[[], Any]] = field(default_factory=list)  # side effects after commit
     scenes: Callable[[], list] = lambda: []                     # (node_id, title) of the active adventure
     adventure_node: Callable[[int], Optional[dict]] = lambda i: None   # a node of the active adventure (edits applied)
+    session_number: Optional[int] = None
 
     def defer(self, fn: Callable[[], Any]) -> None:
         self.deferred.append(fn)
@@ -324,3 +325,4 @@ TOOLS["rewind"] = ToolSpec("rewind", "Rewind the game state by N minutes (itself
 
 
 from . import play_tools  # noqa: E402,F401  (registers Phase 2 tools)
+from . import memory  # noqa: E402,F401  (registers Phase 6 tools)

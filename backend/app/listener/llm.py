@@ -14,7 +14,8 @@ if TYPE_CHECKING:
 LISTENER_TOOLS = ["apply_damage", "heal", "set_hp", "set_temp_hp", "set_condition", "set_concentration", "death_save",
                   "set_initiative", "start_combat", "add_monsters", "next_turn", "set_turn", "end_combat", "use_spell_slot",
                   "use_resource", "set_inspiration", "use_legendary_action", "use_legendary_resistance", "set_recharge",
-                  "use_reaction", "rest", "move_party", "dismiss_prompt", "set_scene"]
+                  "use_reaction", "rest", "move_party", "dismiss_prompt", "set_scene",
+                  "remember", "met_npc", "note_knowledge", "quest", "loose_thread", "add_loot"]
 
 
 def _tool_reference() -> str:
@@ -48,6 +49,9 @@ How to read the table:
   (see recent actions). Never repeat an action that is already in recent actions.
 - Do not invent anything. Nothing changed → report no events.
 - Rules questions (a player or the DM unsure how a rule works) go in "rules_questions" with a short search query.
+- Campaign memory: when a named NPC or place comes up for the first time, use met_npc (or remember with details).
+  Quests accepted or completed → quest. Promises, mysteries and foreshadowing the DM will want to remember →
+  loose_thread. Treasure, coins (convert to gp) and XP awarded → add_loot. A secret learned → note_knowledge.
 
 Confidence: 0.95 explicit and unambiguous ("the goblin takes 8 fire damage"); 0.85 clear from context; 0.6 probable;
 below 0.5 a guess. Changes at 0.85 or above are applied automatically.
@@ -102,10 +106,12 @@ def build_context(cp: "Copilot", new_lines: list[dict], context: list[dict]) -> 
     actions = [f"{'; '.join(g['summaries'])} (lines {g['source_line_ids']})" for g in cp.log.groups()[-12:]
                if g["actor"] == "auto" and not g["undone"] and g["summaries"]]
     scenes = [{"id": i, "title": t} for i, t in cp.adventures.scenes()][:80]
+    wiki = [{"name": e["name"], "kind": e["kind"], "met": bool(e.get("met"))} for e in st.get("world", {}).values()][:150]
     adv = st.get("adventure", {})
     return (f"<state>\npeople: {json.dumps(people)}\nparty: {json.dumps(party)}\n"
             f"adventure places (use set_scene with the id when the DM narrates the party arriving): {json.dumps(scenes)}\n"
             f"current place: {adv.get('scene_title') or 'unknown'}\n"
+            f"campaign wiki: {json.dumps(wiki)}\n"
             f"combat: {json.dumps(combat_snapshot(st))}\nopen prompts: {json.dumps(prompts)}\n</state>\n"
             f"<recent_actions>\n" + "\n".join(actions or ["(none)"]) + "\n</recent_actions>\n"
             "<transcript>\n" + "\n".join(fmt(x) for x in context + new_lines) + "\n</transcript>\n"

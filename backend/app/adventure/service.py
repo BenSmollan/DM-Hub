@@ -126,7 +126,18 @@ class Adventures:
                     for sbd in (complete_statblock({**n.data["statblock"], "name": n.title, "origin": "book",
                                                     "source": f"{title or 'adventure'} p{n.page_start}"}, "book")
                                 for n in nodes if n.kind == "statblock" and n.data.get("statblock") and n.title != "Stat block")]
-            evs = [NewEvent("adventure_activate", {"id": aid}, f"Adventure ready: {title or aid}")] + vocab + book + pin_events
+            wiki = []
+            have = {e["name"].lower() for e in self.cp.log.state.get("world", {}).values()}
+            for n in saved:
+                if n["kind"] == "npc" and n["title"].lower() not in have:
+                    have.add(n["title"].lower())
+                    d = n["data"]
+                    entry = {"id": f"npc{n['id']}", "name": n["title"], "kind": "npc", "node_id": n["id"],
+                             "description": d.get("description") or n["body"][:300], "notes": d.get("voice", ""),
+                             "secret": " ".join(x for x in (d.get("secret", ""), f"Wants: {d['wants']}" if d.get("wants") else "") if x),
+                             "source": "adventure"}
+                    wiki.append(NewEvent("world_upsert", {"entry": entry}, ""))
+            evs = [NewEvent("adventure_activate", {"id": aid}, f"Adventure ready: {title or aid}")] + vocab + book + pin_events + wiki
             if vocab:
                 evs[0].summary += f" ({len(vocab)} names added to the vocabulary)"
             self.cp.log_append(evs, actor="system", tool="adventure_import")

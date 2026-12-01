@@ -67,6 +67,7 @@ class Copilot:
                                   on_result=self.on_result, on_status=self.status_changed, on_bill=self.bill_stt)
         self.audio.audio_dir = env.audio_dir / f"session_{self.session_id}"
         self.audio.start()
+        asyncio.get_running_loop().create_task(self._nudge_loop())
         from .listener import Listener
         self.listener = Listener(self)
         from .adventure.service import Adventures
@@ -131,11 +132,23 @@ class Copilot:
             s.flush()
             return gs.id
 
+    def _session_number(self) -> int | None:
+        try:
+            return self.session_info()["number"]
+        except Exception:
+            return None
+
     def session_info(self) -> dict:
         with session_scope() as s:
             gs = s.get(GameSession, self.session_id)
             return {"id": gs.id, "number": gs.number, "title": gs.title, "started_at": _iso(gs.started_at),
                     "ended_at": _iso(gs.ended_at)}
+
+    def previous_session_id(self) -> int | None:
+        with session_scope() as s:
+            prev = s.scalars(select(GameSession).where(GameSession.campaign_id == self.campaign_id,
+                                                       GameSession.id < self.session_id).order_by(GameSession.id.desc())).first()
+            return prev.id if prev else None
 
     async def end_session(self) -> dict:
         with session_scope() as s:
@@ -154,7 +167,8 @@ class Copilot:
     def _ctx(self) -> ToolContext:
         return ToolContext(state=self.log.state, get_line=self.get_line, find_lines=self.find_lines,
                            scenes=lambda: self.adventures.scenes() if getattr(self, "adventures", None) else [],
-                           adventure_node=lambda i: self.adventures.node(i) if getattr(self, "adventures", None) else None)
+                           adventure_node=lambda i: self.adventures.node(i) if getattr(self, "adventures", None) else None,
+                           session_number=self._session_number())
 
     async def execute(self, name: str, params: dict, *, actor: str = "dm", source_line_ids: list[int] | None = None,
                       confidence: float | None = None, extra_events: list[NewEvent] | None = None) -> str | None:
@@ -335,6 +349,42 @@ class Copilot:
         if label is not None and key in self.epoch_votes:
             return self.epoch_votes[key], "voiceprint", 0.6, emb
         return None, "", None, emb
+
+    # ------------------------------------------------------------------ pacing nudges (optional, off by default)
+    async def _nudge_loop(self) -> None:
+        while True:
+            await asyncio.sleep(60)
+            try:
+                self.check_nudges()
+            except Exception:
+                log.exception("nudge check failed")
+
+    def check_nudges(self, now: datetime | None = None) -> list[str]:
+        if not self.settings().get("spotlight_nudges"):
+            return []
+        from .listener.heuristics import Card
+        now = now or datetime.now(timezone.utc)
+        lines = self.recent_lines(2000)
+        out = []
+        if lines and (now - datetime.fromisoformat(lines[-1]["ts"])).total_seconds() < 300:   # the table is active
+            quiet = self.settings().get("quiet_minutes", 20)
+            for pid, p in self.log.state["people"].items():
+                if p["role"] != "player":
+                    continue
+                spoke = [ln for ln in lines if ln["speaker_id"] == pid]
+                last = datetime.fromisoformat(spoke[-1]["ts"]) if spoke else datetime.fromisoformat(self.session_info()["started_at"])
+                mins = (now - last).total_seconds() / 60
+                if mins >= quiet:
+                    out.append(f"{p['name']} has been quiet for {int(mins)} minutes")
+        started = datetime.fromisoformat(self.session_info()["started_at"])
+        every = self.settings().get("break_every_minutes", 90)
+        played = (now - started).total_seconds() / 60
+        if every and played >= every:
+            out.append(f"You've been playing {int(played // 60)}h{int(played % 60):02d}: a short break?")
+        for text in out:
+            key = "nudge:" + text.split(" has been")[0].split(":")[0] + (f":{int(played // every)}" if "break" in text else "")
+            self.listener.add_card(Card("nudge", "Pacing", text, "", None, "", key))
+        return out
 
     # ------------------------------------------------------------------ push-to-talk
     def set_ptt(self, held: bool) -> None:

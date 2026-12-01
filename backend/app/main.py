@@ -204,6 +204,48 @@ def create_app(db_url: str | None = None, *, phone: bool | None = None) -> FastA
             raise HTTPException(404, "Not found")
         return FileResponse(f)
 
+    # ---------------------------------------------------------------- memory, recaps, generators (Phase 6)
+    @app.get("/api/recap")
+    async def get_recap(session_id: int | None = None):
+        from . import recap
+        sid = session_id or cp.previous_session_id()
+        if not sid:
+            return {"none": True}
+        return recap.stored(sid) or {"session_id": sid, "offline": recap.offline_recap(recap.facts(cp, sid)), "pending": True}
+
+    @app.post("/api/recap/generate")
+    async def gen_recap(session_id: int | None = None):
+        from . import recap
+        sid = session_id or cp.session_id
+        return await recap.generate(cp, sid)
+
+    @app.get("/api/prep")
+    async def get_prep():
+        from . import recap
+        return recap.prep(cp)
+
+    @app.post("/api/generate/{kind}")
+    async def generate(kind: str, body: dict | None = None):
+        from . import generators
+        opts = body or {}
+        try:
+            base = generators.offline(kind, opts, cp.log.state["campaign"]["rules_version"])
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        if opts.get("ai") and env.anthropic_api_key:
+            try:
+                return await generators.with_claude(cp, kind, opts, base)
+            except Exception as e:
+                return base | {"note": f"Claude unavailable ({type(e).__name__}); offline version shown"}
+        return base
+
+    @app.get("/api/export.md")
+    async def export_md():
+        from .export_md import to_markdown
+        stamp = datetime.now().strftime("%Y%m%d-%H%M")
+        return Response(to_markdown(cp), media_type="text/markdown",
+                        headers={"Content-Disposition": f'attachment; filename="dm-copilot-{stamp}.md"'})
+
     # ---------------------------------------------------------------- maps (Phase 5)
     @app.get("/api/maps")
     async def list_maps():
@@ -316,7 +358,11 @@ def create_app(db_url: str | None = None, *, phone: bool | None = None) -> FastA
     # ---------------------------------------------------------------- session / listening / settings
     @app.post("/api/session/end")
     async def end_session():
-        return await cp.end_session()
+        from . import recap
+        ended = cp.session_id
+        info = await cp.end_session()
+        asyncio.create_task(recap.generate(cp, ended))   # "previously on…" ready for next time
+        return info
 
     @app.post("/api/listening")
     async def listening(body: ListeningIn):

@@ -329,6 +329,9 @@ def _combat_start(s, p):
 @reducer("combat_end")
 def _combat_end(s, p):
     init_play_state(s)
+    if p.get("xp"):  # the ledger remembers XP from every fight
+        s.setdefault("ledger", []).append({"xp": p["xp"], "item": None, "gp": None, "to": None, "quantity": 1,
+                                           "note": "defeated " + ", ".join(p.get("defeated", [])), "ts": p.get("_ts"), "eid": p.get("_id")})
     s["combat"] = {"active": False, "round": 0, "current": None, "combatants": {},
                    "group_initiative": s["combat"].get("group_initiative", True)}
     s["prompts"] = {k: v for k, v in s["prompts"].items() if v["kind"] not in TURN_SCOPED_PROMPTS | {"concentration", "tactics"}}

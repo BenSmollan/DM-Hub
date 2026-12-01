@@ -7,14 +7,17 @@ unknown speaker lowers confidence so the result becomes a suggestion, not an act
 from __future__ import annotations
 
 import difflib
+import logging
 import re
 from dataclasses import dataclass, field
 
 from .. import srd
 from ..events.play_state import _rec, turn_order
 from ..events.play_tools import CONDITIONS
+from ..events.memory import MONEY_RE
 from .numbers import normalize_numbers
 
+log = logging.getLogger(__name__)
 DTYPES = ["acid", "bludgeoning", "cold", "fire", "force", "lightning", "necrotic", "piercing", "poison", "psychic",
           "radiant", "slashing", "thunder"]
 DT = "|".join(DTYPES)
@@ -34,7 +37,7 @@ class Candidate:
 
 @dataclass
 class Card:
-    kind: str          # rule | spell | condition
+    kind: str          # rule | spell | condition | npc
     title: str
     body: str
     source: str
@@ -64,6 +67,7 @@ class Extractor:
                  scenes: list[tuple[int, str]] | None = None):
         self.st = state
         self.scenes = scenes or []
+        self.npc_mentions: list[str] = []
         self.recent_targets = recent_targets or []   # creature ids most recently acted on, newest first
         self.version = version
         names = _names(state)
@@ -196,11 +200,12 @@ class Extractor:
                 continue
             for fn in (self._roll_initiative, self._initiative, self._damage, self._heal, self._hp_set, self._temp,
                        self._conditions, self._spells, self._concentration, self._death_save, self._turn,
-                       self._inspiration, self._rest, self._end, self._scene):
+                       self._inspiration, self._rest, self._end, self._scene, self._npcs, self._money, self._items,
+                       self._promises):
                 try:
                     cands += fn(ln, t, low, seen_ctx)
-                except re.error:
-                    pass
+                except Exception:  # one broken rule must never cost the others
+                    log.exception("listener rule %s failed", fn.__name__)
             cards += self._cards(ln, t, low)
             seen_ctx.append(ln)
         return _dedupe(cands), cards
@@ -545,6 +550,53 @@ class Extractor:
                 (len(name) >= 4 and re.search(rf"\b{re.escape(name)}\b", tail))
             if hit and nid != cur:
                 return [self._c("set_scene", {"scene": str(nid)}, 0.88, ln, f"the DM narrated the party into {title}")]
+        return []
+
+    # ---------------------------------------------------------------- memory (Phase 6)
+    def _npcs(self, ln, t, low, ctx):
+        out = []
+        for eid, e in (self.st.get("world") or {}).items():
+            if e.get("kind") != "npc":
+                continue
+            names = [e["name"]] + e.get("aliases", [])
+            first = e["name"].split()[0]
+            if len(first) >= 4 and first.lower() not in COMMON and first not in ("Old", "Captain", "Brother", "Sister", "Lord", "Lady"):
+                names.append(first)
+            if any(re.search(rf"\b{re.escape(n)}\b", t, re.I) for n in names if n):
+                self.npc_mentions.append(eid)
+                if not e.get("met"):
+                    out.append(self._c("met_npc", {"name": e["name"], "line_id": ln["id"]}, 0.9, ln, f"{e['name']} came up"))
+        return out
+
+    def _money(self, ln, t, low, ctx):
+        from ..events.memory import coins_to_gp
+        if not re.search(r"\b(?:find|found|finds|loot|looted|pocket|reward|rewards|paid|pays|receive|receives|get|gets|got|"
+                         r"discover|hand over|hands you|give you|gives you|spend|spent|pay|buy|bought|costs?)\b", low):
+            return []
+        out = []
+        spend = bool(re.search(r"\b(?:spend|spent|pay|pays|buy|bought|costs?)\b", low)) and not re.search(r"\b(?:pays you|paid you)\b", low)
+        for m in MONEY_RE.finditer(t):
+            gp = coins_to_gp(float(m.group(1).replace(",", "")), m.group(2)) * (-1 if spend else 1)
+            out.append(self._c("add_loot", {"gp": round(gp, 2), "note": t[:80]}, 0.88 if self.is_dm(ln) else 0.6, ln,
+                               "coins " + ("spent" if spend else "gained")))
+        return out
+
+    def _items(self, ln, t, low, ctx):
+        if not self.is_dm(ln):
+            return []
+        m = re.search(r"\byou (?:also )?(?:find|discover|uncover|loot|recover|pull out)\s+(?:a|an|the|some|two|three|\d+)\s+([a-z][a-z' -]{2,40}?)(?:[.,;!]|\s+(?:and|in|on|under|that|which|worth)\b|$)", low)
+        if not m:
+            return []
+        item = m.group(1).strip()
+        if MONEY_RE.search(item) or item.split()[0] in ("gold", "silver", "copper", "coins", "coin"):
+            return []
+        known = srd.name_index("magic_item", self.version).get(item) or srd.name_index("equipment", self.version).get(item)
+        return [self._c("add_loot", {"item": item.title() if known else item, "note": t[:80]}, 0.88 if known else 0.7, ln,
+                        "item found")]
+
+    def _promises(self, ln, t, low, ctx):
+        if re.search(r"\b(?:i|we) (?:promise|swear|vow|give you my word)\b|\bwe'?ll (?:come back|return) for\b", low):
+            return [self._c("loose_thread", {"text": t.strip()[:160]}, 0.6, ln, "a promise was made")]
         return []
 
     # ---------------------------------------------------------------- reference cards

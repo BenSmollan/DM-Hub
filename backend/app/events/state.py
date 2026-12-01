@@ -15,6 +15,8 @@ REDUCERS: dict[str, Reducer] = {}
 
 def reducer(event_type: str):
     def deco(fn: Reducer) -> Reducer:
+        if event_type in REDUCERS:  # a second reducer would silently replace the first
+            raise RuntimeError(f"Duplicate reducer for event type {event_type!r}")
         REDUCERS[event_type] = fn
         return fn
     return deco
@@ -39,6 +41,8 @@ def new_state() -> dict:
         "bestiary": {},
         # Phase 5
         "maps": {},
+        # Phase 6
+        "world": {}, "quests": {}, "threads": {}, "ledger": [],
     }
 
 

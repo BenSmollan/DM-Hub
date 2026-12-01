@@ -33,7 +33,8 @@ RELEVANT = re.compile(
     r"eighteen|nineteen|twenty|thirty|forty|fifty)\b|damage|heal|hit|initiative|turn|cast|spell|slot|concentrat|save|"
     r"prone|poison|stun|frighten|charm|grappl|restrain|blind|deaf|paraly|petrif|invisib|unconscious|exhaust|incapacit|"
     r"inspiration|rest|legendary|recharge|reaction|dead|dies|down|combat|fight|attack|\?|stand|stood|temp|"
-    r"enter|arrive|descend|climb|wade|head|reach|step|walk|area|room|door|return|cross|make your way", re.I)
+    r"enter|arrive|descend|climb|wade|head|reach|step|walk|area|room|door|return|cross|make your way|push|go |"
+    r"find|found|gold|silver|copper|coins?|gp|treasure|loot|reward|pay|promise|swear|vow|quest|meet|met", re.I)
 
 
 class Listener:
@@ -73,7 +74,9 @@ class Listener:
     async def process(self, new_lines: list[dict]) -> None:
         cp = self.cp
         st = cp.log.state
-        relevant = [ln for ln in new_lines if RELEVANT.search(ln["text"])]
+        names = [v["term"].lower() for v in st["vocab"].values() if len(v["term"]) >= 4] + \
+            [e["name"].lower() for e in st.get("world", {}).values()]
+        relevant = [ln for ln in new_lines if RELEVANT.search(ln["text"]) or any(n in ln["text"].lower() for n in names)]
         if not relevant and not st["combat"]["active"]:
             return
         ids = {ln["id"] for ln in new_lines}
@@ -109,6 +112,14 @@ class Listener:
             await self.apply(c)
         for card in cards:
             self.add_card(card)
+        for eid in dict.fromkeys(ex.npc_mentions):
+            e = cp.log.state.get("world", {}).get(eid)
+            if e:
+                body = "\n".join(x for x in (e.get("description", ""), f"Voice: {e['notes']}" if e.get("notes") else "",
+                                             f"Secret: {e['secret']}" if e.get("secret") else "",
+                                             f"Status: {e['status']}" if e.get("status") else "") if x)
+                self.add_card(Card("npc", e["name"], body or "No notes yet.", "Campaign wiki", new_lines[-1]["id"], "",
+                                   f"npc:{eid}"))
         st = cp.log.state
         if st["combat"]["active"] and all_monsters_down(st) and self._end_suggested_for != id(st["combat"]["combatants"]):
             if not any(s["tool"] == "end_combat" for s in st["suggestions"].values()):
@@ -179,7 +190,8 @@ class Listener:
 
     # ---------------------------------------------------------------- cards
     def add_card(self, card: Card) -> None:
-        if any(c["key"] == card.key and time.time() - c["ts"] < 120 for c in self.cards):
+        window = 1200 if card.kind == "nudge" else 600 if card.kind == "npc" else 120
+        if any(c["key"] == card.key and time.time() - c["ts"] < window for c in self.cards):
             return  # same card shown in the last two minutes
         d = asdict(card) | {"id": f"c{next(_card_ids)}", "ts": time.time()}
         self.cards.append(d)

@@ -81,5 +81,7 @@ RUNTIME_DEFAULTS: dict = {
     "auto_apply_confidence": 0.85,       # at or above: apply automatically with Undo; below: "Apply?" card
     "listener_debounce_s": 0.8,
     # Optional nudges (Phase 6)
-    "spotlight_nudges": False,
+    "spotlight_nudges": False,           # spotlight + break reminders (off by default)
+    "quiet_minutes": 20,
+    "break_every_minutes": 90,
 }
