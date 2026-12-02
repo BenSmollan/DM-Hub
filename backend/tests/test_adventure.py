@@ -332,6 +332,10 @@ def test_players_saying_where_they_want_to_go_offers_a_jump(client, adventure):
     assert len([s for s in client.get("/api/state").json()["suggestions"].values() if s["tool"] == "set_scene"]) == 1
     client.post(f"/api/suggestions/{sugs[0]['id']}/accept", json={})
     assert client.get("/api/state").json()["adventure"]["scene_title"] == "3. Bell Tower"
+    say("Let's check out the crypt after this.", "marcus")
+    assert any(s["tool"] == "set_scene" for s in client.get("/api/state").json()["suggestions"].values())
+    client.post("/api/tools/set_scene", json={"scene": "flooded nave"})            # they went elsewhere
+    assert not any(s["tool"] == "set_scene" for s in client.get("/api/state").json()["suggestions"].values())
 
 
 def test_travel_talk_gets_past_the_prefilter_and_survives_claude(client, adventure, monkeypatch):

@@ -888,7 +888,10 @@ def set_scene(ctx: ToolContext, p: SetScene) -> list[NewEvent]:
     nid, title = find_scene(ctx, p.scene)
     if ctx.state.get("adventure", {}).get("scene") == nid:
         return []
-    return [NewEvent("scene_set", {"node_id": nid, "title": title}, f"The party is at {title}")]
+    # the party moved: any open "heading to…?" question is settled
+    stale = [NewEvent("suggestion_resolve", {"id": sid, "outcome": "moved"}, "")
+             for sid, sg in ctx.state.get("suggestions", {}).items() if sg.get("tool") == "set_scene"]
+    return [NewEvent("scene_set", {"node_id": nid, "title": title}, f"The party is at {title}")] + stale
 
 
 class EncounterMonster(BaseModel):

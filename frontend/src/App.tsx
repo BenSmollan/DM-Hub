@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { BookOpen, Dices, Feather, Map as MapIcon, MessagesSquare, Radio, ScrollText, Settings as Cog, Swords, Users, UsersRound, Mic } from 'lucide-react';
+import { BookOpen, Dices, MapPin, Feather, Map as MapIcon, MessagesSquare, Radio, ScrollText, Settings as Cog, Swords, Users, UsersRound, Mic } from 'lucide-react';
 import { KEY, api, connectLive, isTyping, redo, tool, undo } from './lib/api';
 import { micRegistry, openCapture } from './lib/mic';
 import { dismissNotice, notify, useStore } from './lib/store';
@@ -113,7 +113,17 @@ export default function App() {
 /** On every tab but Live (which shows it as a card): the table just said where it wants to go. */
 function TravelPopup() {
   const s = useStore((st) => Object.values(st.game?.suggestions ?? {}).filter((x) => x.tool === 'set_scene' && x.scene?.title).at(-1));
+  const [small, setSmall] = useState<string | null>(null);   // id of the suggestion shrunk to a tab
+  useEffect(() => {  // out of the way after a while: the table may still be deciding
+    if (!s || small === s.id) return;
+    const t = setTimeout(() => setSmall(s.id), 20_000);
+    return () => clearTimeout(t);
+  }, [s?.id, small]);
   if (!s) return null;
+  if (small === s.id) {
+    return <button className="travel-tab" onClick={() => setSmall(null)} title="Show">
+      <MapPin size={15} /> Heading to <b>{s.scene!.title}</b>?</button>;
+  }
   return <div className="travel-popup" key={s.id}><TravelCard s={s} floating /></div>;
 }
 

@@ -717,3 +717,12 @@ table.privacy td.ok { color: var(--ok); }
 }
 .scene-ra p { margin: 0 0 .8em; }
 .scene-ra .link { color: #8a5d24; font-style: normal; }
+.travel-tab {
+  position: fixed; top: 76px; right: 20px; z-index: 55; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+  padding: 7px 14px; border-radius: 999px; border: 1px solid #7dbb9577; color: var(--text);
+  background: linear-gradient(90deg, #1f2b1d, #1c1813); box-shadow: 0 10px 30px -12px #000, 0 0 24px -12px var(--ok);
+  animation: travel-in .3s ease both;
+}
+.travel-tab svg { color: var(--ok); }
+.travel-tab b { font-family: var(--font-display); font-weight: 650; }
+.rail button:focus-visible { outline-offset: -3px; }
