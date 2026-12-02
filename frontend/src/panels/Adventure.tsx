@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { BookMarked, Castle, DoorOpen, Gem, Map as MapIcon, MessageSquareQuote, Pilcrow, Skull, Swords, Anchor, EyeOff, User, Upload, Coins, MapPin } from 'lucide-react';
 import { api, tool } from '../lib/api';
 import { notify, useStore } from '../lib/store';
 import { EncounterEditor } from '../components/Encounter';
@@ -23,8 +24,10 @@ const FILTERS: [string, string, (n: AdvNode) => boolean][] = [
   ['maps', 'Maps', (n) => n.kind === 'map'],
   ['monsters', 'Stat blocks', (n) => n.kind === 'statblock'],
 ];
-const ICON: Record<string, string> = { chapter: '📖', section: '§', room: '🚪', read_aloud: '🗣', statblock: '👹', npc: '🧑',
-  item: '💎', secret: '🤫', hook: '🪝', treasure: '💰', map: '🗺', text: '·' };
+const ICONS: Record<string, typeof BookMarked> = { chapter: BookMarked, section: Castle, room: DoorOpen, read_aloud: MessageSquareQuote,
+  statblock: Skull, npc: User, item: Gem, secret: EyeOff, hook: Anchor, treasure: Coins, map: MapIcon, text: Pilcrow };
+const Ico = ({ kind, size = 15 }: { kind: string; size?: number }) => { const I = ICONS[kind] ?? Pilcrow; return <I size={size} strokeWidth={1.8} />; };
+const ICON: Record<string, string> = { npc: 'NPC', secret: 'secret', treasure: 'treasure', item: 'item' };
 
 export default function AdventurePanel() {
   const game = useStore((s) => s.game)!;
@@ -74,6 +77,7 @@ export default function AdventurePanel() {
     } catch (e) { notify(`Upload failed: ${(e as Error).message}`, 'error'); }
   }
 
+  const [over, setOver] = useState(false);
   const current = advs.find((a) => a.id === aid);
   const byId = useMemo(() => Object.fromEntries(nodes.map((n) => [n.id, n])), [nodes]);
   const f = FILTERS.find((x) => x[0] === filter)![2];
@@ -89,7 +93,7 @@ export default function AdventurePanel() {
             {advs.map((a) => <option key={a.id} value={a.id}>{a.title}</option>)}
           </select>
         )}
-        {current && <b>{current.title}</b>}
+        {current && <span className="adv-title">{current.title}</span>}
         {current && current.status !== 'ready' && current.status !== 'error' && (
           <span className="progress"><span style={{ width: `${current.progress * 100}%` }} /><i>{current.message}</i></span>
         )}
@@ -101,23 +105,31 @@ export default function AdventurePanel() {
           <button className="btn ghost small" onClick={async () => { if (confirm(`Delete “${current.title}” and its files from this laptop?`)) { await api.del(`/api/adventures/${current.id}`); setAid(null); setNodes([]); loadList(); } }}>Delete</button>
         </>}
         <span className="spacer" />
-        <label className="btn ghost">Upload adventure PDF<input type="file" accept="application/pdf,.pdf" hidden
+        <label className="btn ghost"><Upload size={15} /> Upload PDF<input type="file" accept="application/pdf,.pdf" hidden
           onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} /></label>
       </div>
 
-      {!current && <div className="empty">Upload your adventure PDF. It stays on this laptop{llmReady ? ' (its text is also sent to Claude to build the outline)' : ''}.
-        The copilot finds chapters, rooms, read-aloud text, encounters, NPCs, secrets, treasure and maps, each linked to its page.</div>}
+      {!current && (
+        <div className={`dropzone ${over ? 'over' : ''}`} onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
+             onDrop={(e) => { e.preventDefault(); setOver(false); const f = e.dataTransfer.files?.[0]; if (f) upload(f); }}>
+          <h2>Bring your adventure</h2>
+          <p>Drop the PDF here. The copilot finds chapters, places, read-aloud text, encounters, NPCs, secrets, treasure and maps,
+            each linked to its page. It stays on this computer{llmReady ? '; its text and maps are also read by Claude to build the outline' : ''}.</p>
+          <label className="btn on"><Upload size={16} /> Choose a PDF<input type="file" accept="application/pdf,.pdf" hidden
+            onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} /></label>
+        </div>
+      )}
 
       {current?.status === 'ready' && (
         <>
           <div className="where">
-            <span>📍 <b>{adv?.scene_title || 'Where are we? Click “We’re here” on a place, or just narrate it.'}</b></span>
+            <span><MapPin size={18} color="var(--ok)" /> <b>{adv?.scene_title || 'Where are we? Click “We’re here” on a place, or just narrate it.'}</b></span>
             <span className="muted small">Likely next:</span>
             {next.map((n) => (
               <button key={n.id} className={`next-card ${n.visited ? 'visited' : ''}`} onClick={() => setSel(n.id)} title={n.read_aloud}>
                 <b>{n.title}</b> <span className="muted small">p{n.page} · {n.why}</span>
-                <span className="small">{n.encounter && '⚔ '}{n.monsters.map((m) => `${m.count}× ${m.name}`).join(', ')}
-                  {n.flags.map((x) => ` ${ICON[x] ?? x}`).join('')}</span>
+                <span className="small">{n.encounter && <Swords size={12} color="var(--err)" />} {n.monsters.map((m) => `${m.count}× ${m.name}`).join(', ')}
+                  {n.flags.map((x) => ` · ${ICON[x] ?? x}`).join('')}</span>
               </button>
             ))}
           </div>
@@ -130,18 +142,18 @@ export default function AdventurePanel() {
               ))}</div>
               <div className="tree">
                 {shown.map((n) => (
-                  <button key={n.id} className={`tree-row ${sel === n.id ? 'active' : ''} ${adv?.scene === n.id ? 'here' : ''} ${adv?.visited?.includes(n.id) ? 'visited' : ''}`}
-                          style={{ paddingLeft: 8 + (filter === 'all' ? depth(n) * 14 : 0) }} onClick={() => setSel(n.id)}>
-                    <span className="ico">{ICON[n.kind] ?? '·'}</span> {n.title}
-                    {n.data?.encounter && <span className="enc">⚔</span>}
-                    <span className="muted small"> p{n.page_start}</span>
+                  <button key={n.id} className={`tree-row k-${n.kind} ${sel === n.id ? 'active' : ''} ${adv?.scene === n.id ? 'here' : ''} ${adv?.visited?.includes(n.id) ? 'visited' : ''}`}
+                          style={{ paddingLeft: 8 + (filter === 'all' ? depth(n) * 16 : 0) }} onClick={() => setSel(n.id)} title={n.title}>
+                    <span className="ico"><Ico kind={n.kind} /></span><span className="t">{n.title}</span>
+                    {n.data?.encounter && <span className="enc"><Swords size={13} /></span>}
+                    <span className="pg">{n.page_start}</span>
                   </button>
                 ))}
               </div>
             </aside>
             <section className="adv-detail">
               {selected ? <NodeView n={selected} nodes={nodes} aid={aid!} onOpen={setSel} onPage={setPage} /> :
-                <div className="empty">Pick an entry. Everything here can be corrected; corrections are undoable.</div>}
+                <Overview nodes={nodes.filter((n) => !n.hidden)} aid={aid!} onOpen={setSel} onFilter={setFilter} />}
               {page && (
                 <div className="page-view">
                   <div className="row"><b>Page {page}</b>
@@ -171,7 +183,7 @@ function NodeView({ n, nodes, aid, onOpen, onPage }: { n: AdvNode; nodes: AdvNod
   return (
     <div className="node">
       <div className="node-head">
-        <span className="tag">{n.kind.replace('_', ' ')}</span>
+        <span className="tag"><Ico kind={n.kind} size={11} /> {n.kind.replace('_', ' ')}</span>
         {editing === 'title' ? (
           <input autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={() => save('title')}
                  onKeyDown={(e) => e.key === 'Enter' && save('title')} />
@@ -191,7 +203,14 @@ function NodeView({ n, nodes, aid, onOpen, onPage }: { n: AdvNode; nodes: AdvNod
           <EncounterEditor key={n.id + JSON.stringify(n.data.encounter_edit ?? {})} nodeId={n.id}
             initial={{ monsters: n.data.monsters ?? [], tactics: n.data.tactics, terrain: n.data.terrain }} /></div>
       )}
-      {n.kind === 'npc' && ['wants', 'secret', 'voice'].filter((k) => n.data?.[k]).map((k) => <p key={k}><b>{k}:</b> {n.data[k]}</p>)}
+      {n.kind === 'npc' && (n.data?.description || ['wants', 'secret', 'voice'].some((k) => n.data?.[k])) && (
+        <dl className="npc-facts">
+          {n.data.description && <><dt>Who</dt><dd>{n.data.description}</dd></>}
+          {n.data.wants && <><dt>Wants</dt><dd>{n.data.wants}</dd></>}
+          {n.data.voice && <><dt>Plays as</dt><dd>{n.data.voice}</dd></>}
+          {n.data.secret && <><dt className="secret">Secret</dt><dd>{n.data.secret}</dd></>}
+        </dl>
+      )}
       {n.kind === 'map' && n.data?.file && <>
         <div className="row small">
           {n.data.checked ? <span className="pill ok">confirmed by Claude{n.data.map_kind ? ` · ${n.data.map_kind}` : ''}</span>
@@ -215,7 +234,7 @@ function NodeView({ n, nodes, aid, onOpen, onPage }: { n: AdvNode; nodes: AdvNod
         <div key={c.id} className="node-body readaloud">{c.body}</div>
       ) : (
         <button key={c.id} className="kid" onClick={() => onOpen(c.id)}>
-          <span className="ico">{ICON[c.kind] ?? '·'}</span> <b>{c.title}</b> <span className="muted small">{c.body.slice(0, 120)}</span>
+          <span className="ico"><Ico kind={c.kind} /></span> <b>{c.title}</b> <span className="muted small">{c.body.slice(0, 120)}</span>
         </button>
       ))}
       {n.data?.links?.length > 0 && (
@@ -224,6 +243,35 @@ function NodeView({ n, nodes, aid, onOpen, onPage }: { n: AdvNode; nodes: AdvNod
           return t ? <button key={id} className="link" onClick={() => onOpen(id)}>{t.title}</button> : null;
         })}</div>
       )}
+    </div>
+  );
+}
+
+/** What's in the book at a glance, and every map it holds. */
+function Overview({ nodes, aid, onOpen, onFilter }: { nodes: AdvNode[]; aid: number; onOpen: (id: number) => void; onFilter: (f: string) => void }) {
+  const count = (id: string) => nodes.filter(FILTERS.find((f) => f[0] === id)![2]).length;
+  const maps = nodes.filter((n) => n.kind === 'map' && n.data?.file);
+  const stats: [string, string][] = [['places', 'Places'], ['encounters', 'Encounters'], ['npcs', 'NPCs'], ['read', 'Read-aloud'], ['maps', 'Maps']];
+  return (
+    <div className="adv-overview">
+      <div className="adv-stats">
+        {stats.map(([id, label]) => (
+          <button key={id} className="adv-stat" onClick={() => onFilter(id)}><span className="n">{count(id)}</span><span className="l">{label}</span></button>
+        ))}
+      </div>
+      {maps.length > 0 && <>
+        <h2>Maps</h2>
+        <div className="map-gallery">
+          {maps.map((m) => (
+            <button key={m.id} className="map-thumb" onClick={() => onOpen(m.id)}>
+              <span className="frame"><img src={`/api/adventures/${aid}/images/${m.data.file}`} alt="" loading="lazy" /></span>
+              <b>{m.title}</b>
+              <span className="muted small">page {m.page_start}{m.data.checked ? ' · confirmed by Claude' : m.data.likely ? '' : ' · possible map'}</span>
+            </button>
+          ))}
+        </div>
+      </>}
+      <p className="muted small">Pick anything on the left to read it. Every entry can be corrected, and corrections can be undone.</p>
     </div>
   );
 }

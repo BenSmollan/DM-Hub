@@ -98,3 +98,7 @@ export async function redo() {
   if (!g) notify('Nothing to redo');
 }
 export { getState };
+
+/** Keyboard labels that match the machine: ⌘/⌥ on a Mac, Ctrl/Alt elsewhere. */
+export const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+export const KEY = { mod: IS_MAC ? '⌘' : 'Ctrl+', alt: IS_MAC ? '⌥' : 'Alt+', shift: IS_MAC ? '⇧' : 'Shift+' };

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, connectLive, isTyping, redo, tool, undo } from './lib/api';
+import { BookOpen, Dices, Feather, Map as MapIcon, MessagesSquare, Radio, ScrollText, Settings as Cog, Swords, Users, UsersRound, Mic } from 'lucide-react';
+import { KEY, api, connectLive, isTyping, redo, tool, undo } from './lib/api';
 import { micRegistry, openCapture } from './lib/mic';
 import { dismissNotice, notify, useStore } from './lib/store';
 import { LevelMeter, useMics } from './components/common';
@@ -17,17 +18,17 @@ import WorldPanel from './panels/World';
 import GeneratorsPanel from './panels/Generators';
 
 const TABS = [
-  { id: 'live', label: 'Live' },
-  { id: 'combat', label: 'Combat' },
-  { id: 'party', label: 'Party' },
-  { id: 'rules', label: 'Rules' },
-  { id: 'map', label: 'Map' },
-  { id: 'adventure', label: 'Adventure' },
-  { id: 'world', label: 'NPCs & World' },
-  { id: 'notes', label: 'Notes & Recap' },
-  { id: 'gen', label: 'Generators' },
-  { id: 'transcript', label: 'Transcript' },
-  { id: 'settings', label: 'Settings' },
+  { id: 'live', label: 'Live', icon: Radio },
+  { id: 'combat', label: 'Combat', icon: Swords },
+  { id: 'party', label: 'Party', icon: Users },
+  { id: 'rules', label: 'Rules', icon: BookOpen },
+  { id: 'map', label: 'Map', icon: MapIcon },
+  { id: 'adventure', label: 'Adventure', icon: ScrollText },
+  { id: 'world', label: 'World', icon: UsersRound },
+  { id: 'notes', label: 'Notes', icon: Feather },
+  { id: 'gen', label: 'Generate', icon: Dices },
+  { id: 'transcript', label: 'Transcript', icon: MessagesSquare },
+  { id: 'settings', label: 'Settings', icon: Cog },
 ] as const;
 type TabId = (typeof TABS)[number]['id'];
 
@@ -64,16 +65,22 @@ export default function App() {
 
   return (
     <div className="app">
-      <TopBar cmdRef={cmdRef} />
-      <nav className="tabs" role="tablist">
-        {TABS.map((t, i) => (
-          <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'active' : ''}
-                  onClick={() => setTab(t.id)} title={i < 10 ? `Alt+${(i + 1) % 10}` : 'Alt+-'}>
-            {t.label}{t.id === 'combat' && combatActive ? ' ⚔' : ''}
-            {t.id === 'live' && pendingCount > 0 && tab !== 'live' ? <span className="badge-dot">{pendingCount}</span> : null}
-          </button>
-        ))}
+      <nav className="rail" role="tablist" aria-label="Sections">
+        <div className="sigil" title="DM Copilot"><Sigil /></div>
+        {TABS.map((t, i) => {
+          const Icon = t.icon;
+          return (
+            <button key={t.id} role="tab" aria-selected={tab === t.id}
+                    className={`${tab === t.id ? 'active' : ''} ${t.id === 'combat' && combatActive ? 'combat-on' : ''} ${t.id === 'settings' ? 'rail-end' : ''}`}
+                    onClick={() => setTab(t.id)} title={`${t.label}  (${KEY.alt}${i < 10 ? (i + 1) % 10 : '-'})`}>
+              <Icon size={21} strokeWidth={1.7} />
+              <span className="lbl">{t.label}</span>
+              {t.id === 'live' && pendingCount > 0 && tab !== 'live' ? <span className="badge-dot">{pendingCount}</span> : null}
+            </button>
+          );
+        })}
       </nav>
+      <TopBar cmdRef={cmdRef} />
       <main className="panel">
         {!ready ? <div className="empty">Connecting to the backend…</div> :
           tab === 'live' ? <LivePanel /> :
@@ -120,14 +127,13 @@ function TopBar({ cmdRef }: { cmdRef: React.RefObject<HTMLInputElement> }) {
   return (
     <header className="topbar">
       <div className="brand" title={game?.campaign.name}>
-        <span className="dice">🎲</span>
         <span className="campaign">{game?.campaign.name ?? '…'}</span>
-        <span className="muted small">{game?.campaign.rules_version} rules</span>
+        <span className="meta">Session {session?.number ?? '–'} · {game?.campaign.rules_version} rules</span>
       </div>
-      <div className="session muted">Session {session?.number} · <SessionTimer start={session?.started_at} /></div>
+      <div className="session"><b><SessionTimer start={session?.started_at} /></b></div>
       <div className="mic-status">
-        <button className={`btn listen ${listening ? 'on' : ''}`} onClick={toggleListening} title="Alt+L">
-          {listening ? '● Listening' : status?.pause_reason ? '❚❚ Paused' : '○ Not listening'}
+        <button className={`btn listen ${listening ? 'on' : ''}`} onClick={toggleListening} title={`${KEY.alt}L`}>
+          {listening ? 'Listening' : status?.pause_reason ? 'Paused' : 'Not listening'}
         </button>
         <LevelMeter level={listening ? level : 0} />
         {!connected && <span className="pill err">Backend offline: manual mode</span>}
@@ -141,13 +147,24 @@ function TopBar({ cmdRef }: { cmdRef: React.RefObject<HTMLInputElement> }) {
       </div>
       <CommandBar inputRef={cmdRef} />
       <div className="undo">
-        <button className="btn" onClick={undo} title="Undo (Ctrl+Z)">↶ Undo</button>
-        <button className="btn ghost" onClick={redo} title="Redo (Ctrl+Shift+Z)">↷</button>
+        <button className="btn" onClick={undo} title={`Undo (${KEY.mod}Z)`}>↶ Undo</button>
+        <button className="btn ghost" onClick={redo} title={`Redo (${KEY.mod}${KEY.shift}Z)`}>↷</button>
       </div>
       <div className="cost muted small" title="Estimated spend this session">
         ${status?.cost.session_usd.toFixed(2) ?? '0.00'}
       </div>
     </header>
+  );
+}
+
+/** A d20 seen from above: the app's mark. */
+function Sigil() {
+  return (
+    <svg width="34" height="34" viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" aria-hidden>
+      <path d="M24 3 42 13.5v21L24 45 6 34.5v-21Z" />
+      <path d="M24 3 15.5 18h17Z M15.5 18 6 13.5 M32.5 18 42 13.5 M15.5 18 24 33l8.5-15 M24 33v12 M15.5 18 6 34.5 M32.5 18 42 34.5 M24 33 6 34.5 M24 33l18 1.5" opacity=".75" />
+      <text x="24" y="28.5" textAnchor="middle" fontSize="9" fontFamily="Fraunces Variable, serif" fill="currentColor" stroke="none" fontWeight="700">20</text>
+    </svg>
   );
 }
 
@@ -184,7 +201,7 @@ function CommandBar({ inputRef }: { inputRef: React.RefObject<HTMLInputElement> 
 
   return (
     <div className={`cmdbar ${busy ? 'busy' : ''}`}>
-      <span className="kbd">Ctrl K</span>
+      <span className="kbd">{KEY.mod}K</span>
       <input ref={inputRef} value={text} placeholder='Tell the copilot… e.g. "undo that", "note: the mayor lied"'
              onChange={(e) => setText(e.target.value)}
              onKeyDown={(e) => {
@@ -245,7 +262,7 @@ function PushToTalk() {
   return (
     <button className={`ptt ${state}`} title="Hold to speak a command (or hold the ` key)"
             onPointerDown={start} onPointerUp={stop} onPointerLeave={() => state === 'rec' && stop()}>
-      {state === 'busy' ? '…' : '🎙'}
+      {state === 'busy' ? <span className="spinner" /> : <Mic size={18} strokeWidth={1.8} />}
     </button>
   );
 }

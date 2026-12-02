@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, tool } from '../lib/api';
+import { KEY, api, tool } from '../lib/api';
 import { notify, useStore } from '../lib/store';
 
 interface Recap { session_id?: number; number?: number; recap?: string; left_off?: string; offline?: string; pending?: boolean; none?: boolean; error?: string }
@@ -155,7 +155,7 @@ function DMNotes() {
           <option value="note">Note</option><option value="secret">Secret</option>
           <option value="todo">To-do</option><option value="hook">Plot hook</option>
         </select>
-        <input value={text} onChange={(e) => setText(e.target.value)} placeholder="DM-only note… (or Ctrl+K → “note: …”)" />
+        <input value={text} onChange={(e) => setText(e.target.value)} placeholder={`DM-only note… (or ${KEY.mod}K → “note: …”)`} />
         <button className="btn">Add</button>
       </form>
       {[...notes].reverse().map((n) => (

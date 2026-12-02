@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { tool } from '../lib/api';
+import { KEY, tool } from '../lib/api';
 import { creature, turnOrder, useStore } from '../lib/store';
 import type { ActionGroup, GameState, Status } from '../lib/types';
 import { InterimLines, ManualLineInput, TranscriptLine, useAutoScroll } from '../components/common';
@@ -45,7 +45,7 @@ export default function LivePanel() {
         )}
       </section>
       <section className="slim-transcript" ref={ref} onScroll={onScroll}>
-        {recent.length === 0 && <div className="empty">Start listening (Alt+L) or type a line below. The transcript appears here.</div>}
+        {recent.length === 0 && <div className="empty">Start listening ({KEY.alt}L) or type a line below. The transcript appears here.</div>}
         {recent.map((l) => <TranscriptLine key={l.id} line={l} actions={actions} />)}
         <InterimLines />
       </section>

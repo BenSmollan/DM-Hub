@@ -219,8 +219,11 @@ class Adventures:
                     picks.append((by_id[lid], "connected"))
             idx = next((i for i, n in enumerate(nav) if n["id"] == cur["id"]), -1)
             picks += [(n, "next in the book") for n in nav[idx + 1: idx + 4]]
-        else:
-            picks += [(n, "start here") for n in nav[:3]]
+        else:                                         # the start of play: the first chapter's first places with content
+            first = next((i for i, n in enumerate(nav) if n["kind"] == "chapter"), 0)
+            has_text = {n["parent_id"] for n in nodes if n["kind"] == "read_aloud"}
+            start = [n for n in nav[first:] if n["kind"] != "chapter" and (n["body"].strip() or n["id"] in has_text)]
+            picks += [(n, "start here") for n in (start or nav)[:3]]
         out, seen = [], set()
         for n, why in picks:
             if n["id"] in seen:

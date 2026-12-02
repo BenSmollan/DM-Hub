@@ -524,6 +524,11 @@ def build_outline(lines: list[Line], maps: list[dict], version: str, progress: P
     if not lines:
         return []
     hl, title_idx = _plan_headings(lines)
+    gaps: dict[int, list[float]] = {}
+    for a, b in zip(lines, lines[1:]):
+        if a.page == b.page and 0 < b.top - a.top < 3 * a.size and abs(a.size - b.size) < 0.5:
+            gaps.setdefault(a.page, []).append(b.top - a.top)
+    step = {pg: statistics.median(g) for pg, g in gaps.items() if len(g) >= 3}
     n_levels = max(hl) if any(hl) else 0
     page1 = [ln for ln in lines if ln.page == 1]
     cover = _is_cover(lines)                       # a cover page: big title, maybe a subtitle
@@ -583,8 +588,9 @@ def build_outline(lines: list[Line], maps: list[dict], version: str, progress: P
                 paragraph.append(t)
                 para_page = 1
             continue
-        # a vertical gap means a new paragraph
-        if prev_page == ln.page and prev_top is not None and ln.top - prev_top > ln.size * 1.75 and paragraph:
+        # a vertical gap (clearly more than this page's normal line spacing) means a new paragraph
+        if prev_page == ln.page and prev_top is not None and paragraph \
+                and ln.top - prev_top > max(ln.size * 1.75, step.get(ln.page, 0) * 1.3):
             flush()
         prev_top, prev_page = ln.top, ln.page
         t = ln.text.strip()
@@ -668,6 +674,9 @@ def build_outline(lines: list[Line], maps: list[dict], version: str, progress: P
         _finish_statblock(nodes[sb])
     flush()
 
+    for n in nodes:                                  # "Total 5-6 hrs Part 1A Part 1B": labels in a box, not prose
+        if n.kind == "read_aloud" and not re.search(r"[a-z]{2}[.!?…]", n.body):
+            n.kind = "text"
     _npc_profiles(nodes)
     nodes = _prune_empty(nodes)
 
@@ -711,10 +720,14 @@ def _npc_profiles(nodes: list[Node]) -> None:
 
 def _prune_empty(nodes: list[Node]) -> list[Node]:
     """Drop headings with nothing under them (contents pages, card labels), re-parenting nothing."""
-    has_kids = {n.parent for n in nodes if n.parent is not None}
-    drop = {i for i, n in enumerate(nodes) if n.kind in ("section", "room") and not n.body.strip()
-            and i not in has_kids and not (n.data.keys() - {"y"})}
-    drop |= {i for i, n in enumerate(nodes) if n.kind == "text"}
+    drop = {i for i, n in enumerate(nodes) if n.kind == "text"}
+    while True:                                       # a heading whose only children were dropped goes too
+        has_kids = {n.parent for i, n in enumerate(nodes) if n.parent is not None and i not in drop}
+        more = {i for i, n in enumerate(nodes) if i not in drop and n.kind in ("section", "room") and not n.body.strip()
+                and i not in has_kids and not (n.data.keys() - {"y"})}
+        if not more:
+            break
+        drop |= more
     if not drop:
         return nodes
     remap, out = {}, []
@@ -813,11 +826,11 @@ def _link_monsters(nodes: list[Node], version: str) -> None:
                 continue
             count = int(cnt) if cnt and cnt.isdigit() else 1
             prev = found.get(ref)
-            if not prev:
+            if not prev or (cnt and cnt.isdigit() and not prev.get("numbered")):
                 found[ref] = {"name": (ref.replace("-", " ").title() if src == "srd" else ref), "count": count,
-                              "source": src, "ref": ref}
+                              "source": src, "ref": ref, "numbered": bool(cnt and cnt.isdigit())}
         if found:
-            n.data["monsters"] = list(found.values())
+            n.data["monsters"] = [{k: v for k, v in f.items() if k != "numbered"} for f in found.values()]
             if n.kind == "room" or re.search(r"\b(attack|ambush|lurk|hostile|fight|guard)", n.body, re.I):
                 n.data["encounter"] = True
 
