@@ -84,4 +84,5 @@ RUNTIME_DEFAULTS: dict = {
     "spotlight_nudges": False,           # spotlight + break reminders (off by default)
     "quiet_minutes": 20,
     "break_every_minutes": 90,
+    "phone_host": "",                    # address phones use to reach this computer ("" = pick automatically)
 }

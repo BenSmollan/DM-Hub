@@ -328,7 +328,8 @@ h4 { margin: .9em 0 .35em; font-size: 1rem; }
   font: italic 1.2rem/1.5 var(--font-read); color: var(--parch);
 }
 .phone-link { display: flex; gap: 18px; align-items: flex-start; margin-top: 10px; }
-.phone-link .qr svg { width: 200px; height: 200px; border-radius: 10px; background: #fff; padding: 8px; }
+.phone-link .qr { flex-shrink: 0; width: 220px; height: 220px; border-radius: 12px; background: #fff; padding: 10px; }
+.phone-link .qr svg { display: block; width: 100%; height: 100%; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip {
   display: inline-flex; align-items: center; gap: 4px; background: var(--bg3); border: 1px solid var(--line);

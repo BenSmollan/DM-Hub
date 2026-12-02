@@ -197,9 +197,11 @@ function Enroll({ p, samples }: { p: Person; samples: number }) {
 }
 
 function PhoneLink({ p }: { p: Person }) {
-  const [link, setLink] = useState<{ url: string; qr_svg: string } | null>(null);
+  type Link = { url: string; qr_svg: string; host: string; addresses: string[] };
+  const [link, setLink] = useState<Link | null>(null);
   const [err, setErr] = useState('');
-  useEffect(() => { api.post<{ url: string; qr_svg: string }>(`/api/people/${p.id}/phone`).then(setLink).catch((e) => setErr(e.message)); }, [p.id]);
+  const load = () => api.post<Link>(`/api/people/${p.id}/phone`).then(setLink).catch((e) => setErr(e.message));
+  useEffect(() => { load(); }, [p.id]);  // eslint-disable-line react-hooks/exhaustive-deps
   if (err) return <div className="card warn">{err}</div>;
   if (!link) return <div className="muted">Creating link…</div>;
   return (
@@ -207,9 +209,18 @@ function PhoneLink({ p }: { p: Person }) {
       <div className="qr" dangerouslySetInnerHTML={{ __html: link.qr_svg }} />
       <div>
         <p><b>{p.name}</b> scans this with their phone camera (same Wi-Fi), taps <i>Start mic</i>, and keeps the page open.</p>
-        <p className="muted small">The page uses a self-signed certificate so the phone may warn once: tap “Advanced → Proceed”.
-          This link only accepts {p.name}’s audio and expires when you create a new one.</p>
+        <p className="muted small">The page uses a self-signed certificate so the phone may warn once: on iPhone tap “Show Details →
+          visit this website”, on Android “Advanced → Proceed”. This link only accepts {p.name}’s audio and expires when you create a new one.</p>
         <code className="small">{link.url}</code>
+        {link.addresses.length > 1 && (
+          <label className="row tight small">Phone can’t connect? Try another address of this computer:
+            <select value={link.host} onChange={async (e) => { await api.put('/api/settings', { phone_host: e.target.value }); load(); }}>
+              {link.addresses.map((a) => <option key={a} value={a}>{a}{a === link.addresses[0] ? ' (Wi-Fi, usually)' : ''}</option>)}
+            </select>
+          </label>
+        )}
+        <p className="muted small">Still nothing? The phone must be on the same Wi-Fi (not mobile data or a guest network), and
+          the Mac’s firewall must allow DM Copilot (System Settings → Network → Firewall).</p>
       </div>
     </div>
   );

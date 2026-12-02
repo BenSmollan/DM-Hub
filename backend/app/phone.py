@@ -31,21 +31,68 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-def lan_ip() -> str:
+def _route_ip(target: str) -> str | None:
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
-        s.connect(("10.255.255.255", 1))  # no packets sent; picks the outbound interface
+        s.connect((target, 1))          # no packets are sent; this just asks which interface would be used
         return s.getsockname()[0]
     except Exception:
-        return "127.0.0.1"
+        return None
     finally:
         s.close()
 
 
+def _rank(ip: str) -> int:
+    """Lower is better: home/office Wi-Fi addresses first; VPN, Tailscale and link-local last."""
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return 99
+    if a.is_loopback or a.is_link_local:
+        return 90
+    if a in ipaddress.ip_network("100.64.0.0/10"):      # carrier-grade NAT / Tailscale
+        return 80
+    if a in ipaddress.ip_network("192.168.0.0/16"):
+        return 0
+    if a in ipaddress.ip_network("172.16.0.0/12"):
+        return 1
+    if a in ipaddress.ip_network("10.0.0.0/8"):
+        return 2
+    return 5
+
+
+def lan_candidates() -> list[str]:
+    """Every address this computer has that a phone might reach, best first."""
+    cands = [ip for ip in (_route_ip("8.8.8.8"), _route_ip("192.168.255.255"), _route_ip("10.255.255.255"),
+                           _route_ip("172.31.255.255")) if ip]
+    try:
+        cands += [i[4][0] for i in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)]
+    except Exception:
+        pass
+    import shutil
+    import subprocess
+    if shutil.which("ipconfig"):
+        for iface in ("en0", "en1", "en2", "en3"):
+            try:
+                out = subprocess.run(["ipconfig", "getifaddr", iface], capture_output=True, text=True, timeout=2).stdout.strip()
+            except Exception:
+                out = ""
+            if out:
+                cands.append(out)
+    return sorted((ip for ip in dict.fromkeys(cands) if _rank(ip) < 90), key=_rank)
+
+
+def lan_ip() -> str:
+    """The address phones on the same Wi-Fi can reach. Asks the normal internet route first (a VPN often
+    claims the 10.x route), then the Mac's Wi-Fi/Ethernet interfaces, and prefers home-network addresses."""
+    cands = lan_candidates()
+    return cands[0] if cands else "127.0.0.1"
+
+
 def ensure_cert(cert_dir: Path, ip: str) -> tuple[Path, Path]:
     cert_dir.mkdir(parents=True, exist_ok=True)
-    crt, key = cert_dir / "phone.crt", cert_dir / "phone.key"
-    if crt.exists() and key.exists():
+    crt, key, made_for = cert_dir / "phone.crt", cert_dir / "phone.key", cert_dir / "phone.ip"
+    if crt.exists() and key.exists() and made_for.exists() and made_for.read_text().strip() == ip:
         return crt, key
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
@@ -68,6 +115,7 @@ def ensure_cert(cert_dir: Path, ip: str) -> tuple[Path, Path]:
     key.write_bytes(pk.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
                                      serialization.NoEncryption()))
     key.chmod(0o600)
+    made_for.write_text(ip)
     return crt, key
 
 
@@ -91,8 +139,8 @@ class PhoneTokens:
         return self.all().get(token)
 
 
-def phone_url(token: str) -> str:
-    return f"https://{lan_ip()}:{env.phone_port}/phone?t={token}"
+def phone_url(token: str, host: str | None = None) -> str:
+    return f"https://{host or lan_ip()}:{env.phone_port}/phone?t={token}"
 
 
 def build_phone_app(cp: "Copilot", tokens: PhoneTokens) -> FastAPI:

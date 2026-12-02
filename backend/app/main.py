@@ -424,9 +424,13 @@ def create_app(db_url: str | None = None, *, phone: bool | None = None) -> FastA
             raise HTTPException(404, "Unknown person")
         if not env.phone_enabled:
             raise HTTPException(400, "Phone mics are disabled (DMC_PHONE_MIC=0)")
-        url = phone_url(tokens.issue(person_id))
-        svg = segno.make(url, error="m").svg_inline(scale=6, dark="#000", light="#fff", border=2)
-        return {"url": url, "qr_svg": svg}
+        from .phone import lan_candidates
+        host = cp.settings().get("phone_host") or None
+        url = phone_url(tokens.issue(person_id), host)
+        svg = segno.make(url, error="m").svg_inline(scale=6, dark="#000", light="#fff", border=3,
+                                                     omitsize=True)   # viewBox only: scales to its box, never cropped
+        return {"url": url, "qr_svg": svg, "host": host or url.split("//")[1].split(":")[0],
+                "addresses": lan_candidates()}
 
     # ---------------------------------------------------------------- websockets
     @app.websocket("/ws/ui")
