@@ -16,6 +16,7 @@ from ..events.play_state import _rec, turn_order
 from ..events.play_tools import CONDITIONS
 from ..events.memory import MONEY_RE
 from .numbers import normalize_numbers
+from .places import ARRIVE, match_place, travel_intent
 
 log = logging.getLogger(__name__)
 DTYPES = ["acid", "bludgeoning", "cold", "fire", "force", "lightning", "necrotic", "piercing", "poison", "psychic",
@@ -187,7 +188,7 @@ class Extractor:
 
     # ---------------------------------------------------------------- main
     def extract(self, new_lines: list[dict], context: list[dict]) -> tuple[list[Candidate], list[Card]]:
-        new_lines = [ln | {"text": self.canon(ln["text"])} for ln in new_lines]
+        new_lines = [ln | {"text": self.canon(ln["text"]), "heard": ln["text"]} for ln in new_lines]
         context = [ln | {"text": self.canon(ln["text"])} for ln in context]
         cands: list[Candidate] = []
         cards: list[Card] = []
@@ -200,7 +201,7 @@ class Extractor:
                 continue
             for fn in (self._roll_initiative, self._initiative, self._damage, self._heal, self._hp_set, self._temp,
                        self._conditions, self._spells, self._concentration, self._death_save, self._turn,
-                       self._inspiration, self._rest, self._end, self._scene, self._npcs, self._money, self._items,
+                       self._inspiration, self._rest, self._end, self._scene, self._travel, self._npcs, self._money, self._items,
                        self._promises):
                 try:
                     cands += fn(ln, t, low, seen_ctx)
@@ -536,21 +537,38 @@ class Extractor:
         """The DM narrating the party into a place from the adventure ("you descend into the crypt")."""
         if not self.scenes or not self.is_dm(ln) or self.st["combat"]["active"]:
             return []
-        move = re.search(r"\b(?:you|the party|we)\s+(?:\w+\s+)?(?:enter|enters|go|head|arrive|reach|climb|descend|step|walk|"
-                         r"make your way|come|return|wade|push|follow|find yourselves|are now|cross)\w*\b|\bback (?:in|at|to)\b", low)
-        if not move:
+        move = ARRIVE.search(t)
+        if not move or travel_intent(t):
             return []
-        tail = low[move.start():]
-        m = re.search(r"\b(?:area|room)\s+([a-z]?\d{1,3}[a-z]?)\b", tail)
         cur = self.st.get("adventure", {}).get("scene")
-        for nid, title in self.scenes:
-            tl = title.lower()
-            name = re.sub(r"^(?:(?:area|room)\s+)?[a-z]?\d{1,3}[a-z]?[.:)]\s*", "", tl).strip()
-            hit = (m and re.match(rf"^(?:(?:area|room)\s+)?{re.escape(m.group(1))}[.:)]", tl)) or \
-                (len(name) >= 4 and re.search(rf"\b{re.escape(name)}\b", tail))
-            if hit and nid != cur:
-                return [self._c("set_scene", {"scene": str(nid)}, 0.88, ln, f"the DM narrated the party into {title}")]
+        hit = match_place(t[move.start():], self.scenes, exclude=cur)
+        if hit and hit[2] >= 0.75:
+            return [self._c("set_scene", {"scene": str(hit[0])}, 0.88, ln, f"the DM narrated the party into {hit[1]}")]
         return []
+
+    def _travel(self, ln, t, low, ctx):
+        """Someone at the table proposing to go somewhere ("let's check out the southern farm"): never moves the
+        party by itself, it offers the DM a jump to that place."""
+        if not self.scenes or self.st["combat"]["active"]:
+            return []
+        tail = travel_intent(t)
+        if not tail:
+            return []
+        cur = self.st.get("adventure", {}).get("scene")
+        # match the words as heard too: name correction can merge "north farm" into a known name
+        hits = [h for h in (match_place(x, self.scenes, exclude=cur)
+                            for x in (tail, travel_intent(normalize_numbers(ln.get("heard", t))) or "")) if h]
+        if not hits:
+            return []
+        nid, title, score = max(hits, key=lambda h: h[2])
+        if any(s["tool"] == "set_scene" and str(s["params"].get("scene")) == str(nid) for s in self.st["suggestions"].values()):
+            return []
+        p = self.st["people"].get(ln.get("speaker_id") or "")
+        who = (p.get("character_name") or p["name"]) if p else "Someone"
+        if p and p["role"] == "dm":
+            who = "You"
+        said = ln.get("heard", t).strip()
+        return [self._c("set_scene", {"scene": str(nid)}, 0.55 + 0.1 * score, ln, f"{who}: “{said[:140]}”")]
 
     # ---------------------------------------------------------------- memory (Phase 6)
     def _npcs(self, ln, t, low, ctx):

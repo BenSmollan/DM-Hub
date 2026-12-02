@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api, tool } from '../lib/api';
-import { creature, setState, useStore } from '../lib/store';
+import { MapPin, Swords } from 'lucide-react';
+import { creature, gotoNode, setState, useStore } from '../lib/store';
 import type { Action, Card, Prompt, StatBlock, Suggestion } from '../lib/types';
 
 export const CONDITIONS = ['blinded', 'charmed', 'deafened', 'frightened', 'grappled', 'incapacitated', 'invisible',
@@ -131,6 +132,7 @@ export function RefCard({ card, onDismiss, compact }: { card: Card; onDismiss?: 
 }
 
 export function SuggestionCard({ s }: { s: Suggestion }) {
+  if (s.tool === 'set_scene' && s.scene?.title) return <TravelCard s={s} />;
   return (
     <div className="card suggest">
       <div className="card-title">Apply? <span className="muted small">{Math.round(s.confidence * 100)}%</span>
@@ -153,6 +155,39 @@ export function SuggestionCard({ s }: { s: Suggestion }) {
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+/** "They want to go to the Southern Farm": one tap to take the party (and you) there. */
+export function TravelCard({ s, floating = false }: { s: Suggestion; floating?: boolean }) {
+  const sc = s.scene!;
+  const quote = s.reason.match(/^(.*?):\s*“(.*)”$/);
+  const go = async () => { await api.post(`/api/suggestions/${s.id}/accept`, {}); gotoNode(sc.id); };
+  const look = async () => { gotoNode(sc.id); await api.post(`/api/suggestions/${s.id}/dismiss`); };
+  return (
+    <div className={`card travel ${floating ? 'floating' : ''}`}>
+      <div className="travel-head">
+        <span className="travel-pin"><MapPin size={18} /></span>
+        <div className="travel-title">
+          <span className="eyebrow">Heading to</span>
+          <b>{sc.title}</b>
+        </div>
+        <button className="x" title="Not now" onClick={() => api.post(`/api/suggestions/${s.id}/dismiss`)}>×</button>
+      </div>
+      {quote && <div className="travel-quote"><span className="muted">{quote[1]}:</span> “{quote[2]}”</div>}
+      <div className="travel-meta small">
+        {sc.page && <span>p{sc.page}</span>}
+        {sc.visited && <span>been here</span>}
+        {(sc.monsters?.length ?? 0) > 0 && <span className="danger"><Swords size={12} /> {sc.monsters!.map((m) => `${m.count}× ${m.name}`).join(', ')}</span>}
+        {sc.flags?.filter((f) => f !== 'map').map((f) => <span key={f}>{f}</span>)}
+        {sc.flags?.includes('map') && <span>map</span>}
+      </div>
+      {sc.read_aloud && <div className="travel-ra">{sc.read_aloud}{sc.read_aloud.length >= 260 ? '…' : ''}</div>}
+      <div className="row tight">
+        <button className="btn on" onClick={go}>Go there</button>
+        <button className="btn ghost" onClick={look}>Just look</button>
+      </div>
     </div>
   );
 }

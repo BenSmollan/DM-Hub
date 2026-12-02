@@ -49,6 +49,13 @@ export interface Prompt { id: string; kind: string; text: string; target: string
 export interface Suggestion {
   id: string; tool: string; params: Record<string, any>; preview: string; reason: string; confidence: number;
   line_ids: number[]; options: { label: string; params: Record<string, any>; preview: string }[]; ts?: string;
+  scene?: SceneBrief;
+}
+
+/** A place in the adventure, as offered when someone at the table says they want to go there. */
+export interface SceneBrief {
+  id: number; title?: string; page?: number; read_aloud?: string; summary?: string; encounter?: boolean;
+  monsters?: { name: string; count: number }[]; flags?: string[]; visited?: boolean;
 }
 
 export interface Card {

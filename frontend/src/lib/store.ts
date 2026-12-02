@@ -80,3 +80,17 @@ export function creature(game: GameState, id: string): { hp: number; max_hp: num
   return { hp: c?.hp ?? 0, max_hp: c?.max_hp ?? 1, temp_hp: c?.temp_hp ?? 0, conditions: c?.conditions ?? [],
     concentration: c?.concentration ?? null, down: !!c?.defeated };
 }
+
+// ---- jumping to a place in the adventure from anywhere (a travel suggestion, a card) ----
+let pendingNode: number | null = null;
+/** Open the Adventure tab on this entry. */
+export function gotoNode(id: number) {
+  pendingNode = id;
+  window.dispatchEvent(new CustomEvent('dmc-goto', { detail: { tab: 'adventure', node: id } }));
+}
+/** The Adventure panel takes the entry it should show (once). */
+export function takePendingNode(): number | null {
+  const n = pendingNode;
+  pendingNode = null;
+  return n;
+}

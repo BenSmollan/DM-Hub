@@ -44,7 +44,7 @@ jobs:
           new=$(lsof -ti tcp:8765 -sTCP:LISTEN | head -1); echo "engine pid now $new"
           if [ "$new" = "$(cat /tmp/old.pid)" ]; then echo "THE APP REUSED THE OLD ENGINE"; exit 1; fi
           grep -q "stopping it so the current version starts" ~/Library/Logs/"DM Copilot.log" && echo "old engine replaced"
-          curl -fsSI http://127.0.0.1:8765/ | grep -i "cache-control: no-cache"
+          curl -fsS -D - -o /dev/null http://127.0.0.1:8765/ | grep -i "cache-control: no-cache"
           pgrep -fl "DM Copilot" || true
           osascript -e 'tell application "System Events" to get {name, title of every window} of process "DM Copilot"' || true
           screencapture -x shot.png

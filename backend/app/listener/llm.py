@@ -109,7 +109,9 @@ def build_context(cp: "Copilot", new_lines: list[dict], context: list[dict]) -> 
     wiki = [{"name": e["name"], "kind": e["kind"], "met": bool(e.get("met"))} for e in st.get("world", {}).values()][:150]
     adv = st.get("adventure", {})
     return (f"<state>\npeople: {json.dumps(people)}\nparty: {json.dumps(party)}\n"
-            f"adventure places (use set_scene with the id when the DM narrates the party arriving): {json.dumps(scenes)}\n"
+            f"adventure places (set_scene with the id: confidence 0.9 when the DM narrates the party arriving there; "
+            f"confidence 0.6 when someone only proposes going there, e.g. 'let's check out the farm', so the DM is asked): "
+            f"{json.dumps(scenes)}\n"
             f"current place: {adv.get('scene_title') or 'unknown'}\n"
             f"campaign wiki: {json.dumps(wiki)}\n"
             f"combat: {json.dumps(combat_snapshot(st))}\nopen prompts: {json.dumps(prompts)}\n</state>\n"

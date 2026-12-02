@@ -294,3 +294,66 @@ def test_claude_read_aloud_corrections():
     assert nodes[1].kind == "text" and "Option 1" in nodes[0].body
     ra = [n for n in nodes if n.kind == "read_aloud"]
     assert len(ra) == 1 and ra[0].body.startswith("As the night") and "campsite" not in nodes[0].body
+
+
+def test_place_matching_is_forgiving():
+    from app.listener.places import match_place, travel_intent
+    scenes = [(1, "The Northern Farm"), (2, "The Southern Farm"), (3, "The Residential Area"), (4, "Raltar"),
+              (5, "3. Bell Tower"), (6, "The Lantern Chamber"), (7, "Inside of the Chapel")]
+    m = lambda t: (match_place(t, scenes) or (None, None, 0))[1]  # noqa: E731
+    assert m("let's go to the north farm") == "The Northern Farm"
+    assert m("we should check out the southern farms first") == "The Southern Farm"
+    assert m("can we head to Raltar's camp") == "Raltar"
+    assert m("let's go to area 3") == "3. Bell Tower"
+    assert m("I want to look in the chapel") == "Inside of the Chapel"
+    assert m("let's go to the farm") is None                                 # ambiguous half: no guess
+    assert m("we go home") is None
+    assert travel_intent("Okay, let's head over to the lantern chamber") and not travel_intent("The lantern glows.")
+    assert travel_intent("Can we check out the residential area?")
+
+
+def test_players_saying_where_they_want_to_go_offers_a_jump(client, adventure):
+    def say(t, person):
+        client.post("/api/dev/say", json={"text": t, "person": person})
+        client.post("/api/listener/flush")
+    say("I think we should check out the crypt before it gets dark.", "marcus")
+    st = client.get("/api/state").json()
+    sugs = [s for s in st["suggestions"].values() if s["tool"] == "set_scene"]
+    assert len(sugs) == 1 and not st["adventure"].get("scene")              # asked, not moved
+    s = sugs[0]
+    assert s["scene"]["title"] == "2. Crypt" and s["scene"]["page"] == 3 and "crypt" in s["reason"].lower()
+    assert s["scene"]["monsters"] and "treasure" in s["scene"]["flags"]
+    # the table changes its mind: the new place replaces the old question
+    say("Actually, let's go to the bell tower instead.", "priya")
+    sugs = [s for s in client.get("/api/state").json()["suggestions"].values() if s["tool"] == "set_scene"]
+    assert [x["scene"]["title"] for x in sugs] == ["3. Bell Tower"]
+    say("Let's go to the bell tower!", "marcus")                            # said again: no second card
+    assert len([s for s in client.get("/api/state").json()["suggestions"].values() if s["tool"] == "set_scene"]) == 1
+    client.post(f"/api/suggestions/{sugs[0]['id']}/accept", json={})
+    assert client.get("/api/state").json()["adventure"]["scene_title"] == "3. Bell Tower"
+
+
+def test_travel_talk_gets_past_the_prefilter_and_survives_claude(client, adventure, monkeypatch):
+    """A line with no game keywords ("we should check out the crypt") must still reach the travel rule, and
+    when Claude is on and doesn't mention it, the rules' question stays."""
+    import app.listener.llm as llm
+    from app.config import env
+
+    async def fake_llm(cp, new_lines, context, client=None):
+        return [], []
+    monkeypatch.setattr(env, "anthropic_api_key", "test")
+    monkeypatch.setattr(llm, "llm_extract", fake_llm)
+    client.post("/api/dev/say", json={"text": "Honestly I reckon we should check out the crypt.", "person": "marcus"})
+    client.post("/api/listener/flush")
+    sugs = [s for s in client.get("/api/state").json()["suggestions"].values() if s["tool"] == "set_scene"]
+    assert [s["scene"]["title"] for s in sugs] == ["2. Crypt"]
+
+
+def test_travel_uses_the_words_as_heard(client):
+    """Name correction may glue 'north farm' into a known name; travel matching also reads the raw line."""
+    from app.listener.heuristics import Extractor
+    st = client.app_state.cp.log.state
+    ex = Extractor(st, "2014", scenes=[(1, "The Northern Farm"), (2, "The Southern Farm")])
+    ex.canon = lambda t: t.replace("north farm", "Northern")        # what the corrector did on a real run
+    cands, _ = ex.extract([{"id": 1, "text": "I think we should check out the north farm.", "speaker_id": "marcus"}], [])
+    assert [(c.tool, c.params) for c in cands] == [("set_scene", {"scene": "1"})]

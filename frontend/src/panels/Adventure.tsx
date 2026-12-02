@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BookMarked, Castle, DoorOpen, Gem, Map as MapIcon, MessageSquareQuote, Pilcrow, Skull, Swords, Anchor, EyeOff, User, Upload, Coins, MapPin } from 'lucide-react';
 import { api, tool } from '../lib/api';
-import { notify, useStore } from '../lib/store';
+import { notify, takePendingNode, useStore } from '../lib/store';
 import { EncounterEditor } from '../components/Encounter';
 
 export interface AdvInfo { id: number; title: string; filename: string; pages: number; status: string; progress: number; message: string; used_llm: boolean }
@@ -35,7 +35,12 @@ export default function AdventurePanel() {
   const [aid, setAid] = useState<number | null>(null);
   const [nodes, setNodes] = useState<AdvNode[]>([]);
   const [next, setNext] = useState<NextScene[]>([]);
-  const [sel, setSel] = useState<number | null>(null);
+  const [sel, setSel] = useState<number | null>(() => takePendingNode());
+  useEffect(() => {  // a travel suggestion's "Go there" while this tab is already open
+    const on = () => { const n = takePendingNode(); if (n) { setSel(n); setFilter('all'); setQ(''); } };
+    window.addEventListener('dmc-goto', on);
+    return () => window.removeEventListener('dmc-goto', on);
+  }, []);
   const [filter, setFilter] = useState('all');
   const [q, setQ] = useState('');
   const [page, setPage] = useState<number | null>(null);

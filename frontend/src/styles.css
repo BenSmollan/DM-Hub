@@ -663,3 +663,30 @@ table.privacy td.ok { color: var(--ok); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------- travel: "they want to go to…" ---------- */
+.card.travel { --c: var(--ok); padding: 14px 16px 14px 18px; display: flex; flex-direction: column; gap: 8px; }
+.travel-head { display: flex; align-items: center; gap: 12px; }
+.travel-pin {
+  display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; flex-shrink: 0; color: #0f1a10;
+  background: radial-gradient(circle at 35% 30%, #c4f0d2, var(--ok)); box-shadow: 0 0 18px -4px var(--ok);
+}
+.travel-title { display: flex; flex-direction: column; line-height: 1.15; flex: 1; min-width: 0; }
+.travel-title .eyebrow { font-size: .66rem; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; color: var(--ok); }
+.travel-title b { font-family: var(--font-display); font-size: 1.3rem; font-weight: 650; font-variation-settings: "SOFT" 80; }
+.travel-quote { font-family: var(--font-read); font-style: italic; color: #e3d9c4; }
+.travel-meta { display: flex; flex-wrap: wrap; gap: 6px; }
+.travel-meta span { border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+.travel-meta .danger { color: #ff9a80; border-color: #e2603f66; }
+.travel-ra {
+  font: italic .95rem/1.5 var(--font-read); color: #3a2c18; background: linear-gradient(180deg, #f1e3c2, #e8d5ad);
+  padding: 8px 12px; border-radius: 3px 8px 8px 3px; box-shadow: inset 3px 0 0 #9b6b2c;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.travel-popup {
+  position: fixed; top: 78px; right: 20px; z-index: 55; width: min(420px, calc(100vw - 40px));
+  animation: travel-in .45s cubic-bezier(.2, .9, .2, 1.1) both;
+}
+.travel-popup .card { box-shadow: 0 24px 60px -18px #000, 0 0 0 1px #7dbb9555, 0 0 40px -18px var(--ok); background: linear-gradient(180deg, #1f2a1f, #1c1813 60%); }
+@keyframes travel-in { from { opacity: 0; transform: translateY(-12px) scale(.97); } to { opacity: 1; transform: none; } }
+@media (max-width: 900px) { .travel-popup { top: auto; bottom: 16px; right: 16px; } }

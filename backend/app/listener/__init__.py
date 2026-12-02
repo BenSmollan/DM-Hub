@@ -20,6 +20,7 @@ from .. import srd
 from ..events.log import NewEvent
 from ..events.play_tools import Ambiguous
 from ..events.tools import TOOLS, ToolError
+from .places import travel_intent
 from .heuristics import Candidate, Card, Extractor, all_monsters_down
 
 if TYPE_CHECKING:
@@ -76,7 +77,8 @@ class Listener:
         st = cp.log.state
         names = [v["term"].lower() for v in st["vocab"].values() if len(v["term"]) >= 4] + \
             [e["name"].lower() for e in st.get("world", {}).values()]
-        relevant = [ln for ln in new_lines if RELEVANT.search(ln["text"]) or any(n in ln["text"].lower() for n in names)]
+        relevant = [ln for ln in new_lines if RELEVANT.search(ln["text"]) or any(n in ln["text"].lower() for n in names)
+                    or travel_intent(ln["text"])]
         if not relevant and not st["combat"]["active"]:
             return
         ids = {ln["id"] for ln in new_lines}
@@ -95,7 +97,10 @@ class Listener:
             try:
                 from .llm import llm_extract
                 llm_cands, questions = await llm_extract(cp, new_lines, context)
-                cands = llm_cands          # the model sees everything the rules saw, and more
+                # the model sees everything the rules saw, and more; but "where do they want to go" is only a
+                # question for the DM, so the rules' travel suggestion stays if the model didn't make one
+                travel = [c for c in cands if c.tool == "set_scene" and c.confidence < 0.85]
+                cands = llm_cands + ([] if any(c.tool == "set_scene" for c in llm_cands) else travel)
                 self.mode_used, self.last_error = "llm", ""
                 for q in questions:
                     hits = srd.search(q["search"], version=version, kinds=["rule", "condition", "spell"], limit=3)
@@ -184,9 +189,21 @@ class Listener:
             opts[0]["preview"] = "End combat"
         payload = {"tool": c.tool, "params": opts[0]["params"], "options": opts if len(opts) > 1 else [],
                    "preview": opts[0]["preview"], "reason": c.reason, "confidence": c.confidence, "line_ids": c.line_ids}
+        pending = cp.log.state["suggestions"]
+        if any(s["tool"] == c.tool and s["params"] == payload["params"] for s in pending.values()):
+            return None                                     # already asked
+        extra: list[NewEvent] = []
+        if c.tool == "set_scene":
+            try:
+                payload["scene"] = cp.adventures.brief(int(payload["params"]["scene"]))
+            except Exception:
+                log.exception("scene brief failed")
+            # the table changed its mind: an older "go to…?" is replaced by the new one
+            extra = [NewEvent("suggestion_resolve", {"id": sid, "outcome": "superseded"}, "")
+                     for sid, s in pending.items() if s["tool"] == "set_scene"]
         label = opts[0]["preview"] if len(opts) == 1 else f"{c.tool.replace('_', ' ')}: {', '.join(o['label'] for o in opts)}?"
-        return cp.log_append([NewEvent("suggestion_add", payload, f"Suggested: {label}", confidence=c.confidence,
-                                       source_line_ids=c.line_ids)], actor="auto", tool="suggest")
+        return cp.log_append(extra + [NewEvent("suggestion_add", payload, f"Suggested: {label}", confidence=c.confidence,
+                                               source_line_ids=c.line_ids)], actor="auto", tool="suggest")
 
     # ---------------------------------------------------------------- cards
     def add_card(self, card: Card) -> None:

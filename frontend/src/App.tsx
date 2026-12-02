@@ -3,6 +3,7 @@ import { BookOpen, Dices, Feather, Map as MapIcon, MessagesSquare, Radio, Scroll
 import { KEY, api, connectLive, isTyping, redo, tool, undo } from './lib/api';
 import { micRegistry, openCapture } from './lib/mic';
 import { dismissNotice, notify, useStore } from './lib/store';
+import { TravelCard } from './components/play';
 import { LevelMeter, useMics } from './components/common';
 import LivePanel from './panels/Live';
 import TranscriptPanel from './panels/Transcript';
@@ -42,6 +43,11 @@ export default function App() {
   const pendingCount = useStore((s) => (s.game ? Object.keys(s.game.suggestions).length + Object.keys(s.game.prompts).length : 0));
 
   useEffect(() => { connectLive(); }, []);
+  useEffect(() => {  // "Go there" / "Just look" from anywhere opens the Adventure tab
+    const on = (e: Event) => setTab((e as CustomEvent).detail.tab);
+    window.addEventListener('dmc-goto', on);
+    return () => window.removeEventListener('dmc-goto', on);
+  }, []);
   useEffect(() => { try { localStorage.setItem('dmc.tab', tab); } catch { /* ignore */ } }, [tab]);
 
   useEffect(() => {
@@ -96,9 +102,17 @@ export default function App() {
           tab === 'gen' ? <GeneratorsPanel /> :
           <Placeholder tab={tab} />}
       </main>
+      {ready && tab !== 'live' && <TravelPopup />}
       <Toasts />
     </div>
   );
+}
+
+/** On every tab but Live (which shows it as a card): the table just said where it wants to go. */
+function TravelPopup() {
+  const s = useStore((st) => Object.values(st.game?.suggestions ?? {}).filter((x) => x.tool === 'set_scene' && x.scene?.title).at(-1));
+  if (!s) return null;
+  return <div className="travel-popup" key={s.id}><TravelCard s={s} floating /></div>;
 }
 
 async function toggleListening() {
