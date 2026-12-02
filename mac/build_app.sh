@@ -58,10 +58,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
+# record what was built, so the app can rebuild itself when this code changes (before signing: it's sealed)
+shasum mac/app/main.swift mac/build_app.sh mac/icon.png | shasum | cut -c1-16 > "$APP/Contents/Resources/build-hash"
+
 echo "▸ Signing (ad hoc, for this Mac)"
 codesign --force --deep --sign - "$APP" >/dev/null
-# record what was built, so the app can rebuild itself when this code changes
-shasum mac/app/main.swift mac/build_app.sh mac/icon.png | shasum | cut -c1-16 > "$APP/Contents/Resources/build-hash"
+codesign --verify "$APP"
 
 if [ -n "$OUT" ]; then
   mkdir -p "$OUT"; rm -rf "$OUT/$NAME.app"; mv "$APP" "$OUT/"
