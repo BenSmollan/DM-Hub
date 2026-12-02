@@ -43,7 +43,7 @@ function RecapPrep() {
   return (
     <div className="narrow">
       <h2>Previously on…</h2>
-      {!r || r.none ? <p className="muted">After your first session ends (Settings → Privacy & data → End session), its recap appears here and on the Live tab at the start of the next one.</p> : (
+      {!r || r.none ? <p className="muted">When you end a session (button below), its recap appears here and on the Live tab at the start of the next one.</p> : (
         <div className="recap">
           <div className="muted small">Session {r.number ?? ''}{r.recap ? ' · written by Claude' : ' · from the session log'}</div>
           <p className="readaloud">{r.recap || r.offline}</p>
@@ -53,6 +53,15 @@ function RecapPrep() {
       <div className="row"><button className="btn" disabled={busy} onClick={recapThisSession}>{busy ? 'Writing…' : 'Recap this session so far'}</button>
         {!llm && <span className="muted small">Without a Claude key the recap is a plain summary of the log.</span>}</div>
       {now && <div className="recap"><p className="readaloud">{now.recap || now.offline}</p>{now.left_off && <p><b>Left off:</b> {now.left_off}</p>}</div>}
+      <div className="end-session">
+        <div><b>Done for tonight?</b> <span className="muted small">Ends this session, writes its “previously on…” for next time and starts a fresh session log.
+          Nothing is deleted.</span></div>
+        <button className="btn danger" onClick={async () => {
+          if (!confirm('End this session? Its recap is written for next time and a new session starts.')) return;
+          await api.post('/api/session/end');
+          notify('Session ended. The recap for next time is being written.');
+        }}>End session</button>
+      </div>
 
       <h2>Next session prep</h2>
       {prep && <>

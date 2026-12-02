@@ -765,3 +765,5 @@ table.privacy td.ok { color: var(--ok); }
 .ps-offline { margin-top: auto; color: var(--warn); font-size: .9rem; }
 @media (max-width: 900px) { .ps { grid-template-columns: 1fr; grid-template-rows: 1fr auto; } .ps-side { border-left: 0; } }
 .ps-turn .rolling { font: italic 400 .95rem var(--font-read); color: var(--muted); }
+.end-session { display: flex; align-items: center; gap: 14px; justify-content: space-between; margin: 14px 0 6px; padding: 12px 16px;
+  border: 1px dashed #6b2c1d; border-radius: var(--radius); background: #1f1410; }
