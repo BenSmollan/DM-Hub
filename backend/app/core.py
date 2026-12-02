@@ -425,6 +425,7 @@ class Copilot:
     async def enroll(self, person_id: str, pcm: bytes) -> dict:
         if person_id not in self.log.state["people"]:
             raise ToolError("Unknown person")
+        await asyncio.to_thread(self.voice.retry_if_failed, 0)
         if not self.voice.available:
             return {"ok": False, "message": self.voice.reason, "samples": 0}
         arr = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype=np.int16)

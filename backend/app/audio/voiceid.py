@@ -81,6 +81,7 @@ class VoiceID:
         self._lock = threading.Lock()
         self.profiles: dict[str, np.ndarray] = {}  # person_id -> L2-normalised centroid
         self.reason = ""
+        self._load_failed = 0.0                      # time of the last failed model load (we retry later)
         if not env.voice_id:
             self.available, self.reason = False, "Voice matching turned off (DMC_VOICE_ID=0)"
             return
@@ -96,22 +97,46 @@ class VoiceID:
             if self._session is None:
                 import onnxruntime as ort
                 if not self.model_path.exists():
-                    self.model_path.parent.mkdir(parents=True, exist_ok=True)
-                    tmp = self.model_path.with_suffix(".part")
-                    log.info("downloading speaker model (26 MB) to %s", self.model_path)
-                    urllib.request.urlretrieve(MODEL_URL, tmp)
-                    tmp.rename(self.model_path)
+                    self._download()
                 opts = ort.SessionOptions()
                 opts.intra_op_num_threads = 2
                 self._session = ort.InferenceSession(str(self.model_path), opts, providers=["CPUExecutionProvider"])
             return self._session
 
+    def _download(self) -> None:
+        """Fetch the model into a file of our own, then move it into place atomically. Safe when two engines
+        start at once: whichever finishes second just finds the model already there."""
+        import os
+        import tempfile
+        d = self.model_path.parent
+        d.mkdir(parents=True, exist_ok=True)
+        log.info("downloading speaker model (26 MB) to %s", self.model_path)
+        fd, tmp = tempfile.mkstemp(prefix=MODEL_FILE + ".", suffix=".part", dir=d)
+        os.close(fd)
+        try:
+            urllib.request.urlretrieve(MODEL_URL, tmp)
+            if os.path.getsize(tmp) < 1_000_000:
+                raise OSError("the download was incomplete")
+            if not self.model_path.exists():
+                os.replace(tmp, self.model_path)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+
+    def retry_if_failed(self, after: float = 60) -> None:
+        """Blocking. After a failed load (e.g. no internet), try again once `after` seconds have passed."""
+        import time
+        if not self.available and self._load_failed and time.monotonic() - self._load_failed > after:
+            self.available, self.reason, self._load_failed = True, "", 0.0
+            self.warm()
+
     def warm(self) -> None:
         try:
             self._sess()
         except Exception as e:
-            self.available = False
-            self.reason = f"Couldn't load the speaker model ({type(e).__name__}: {e}); retry by restarting with internet"
+            import time
+            self.available, self._load_failed = False, time.monotonic()
+            self.reason = f"Couldn't load the speaker model ({type(e).__name__}: {e}); it will try again in a minute (needs internet once)"
             log.warning("voice model unavailable: %s", e)
 
     @staticmethod
@@ -128,6 +153,7 @@ class VoiceID:
 
     def embed(self, pcm16: np.ndarray, sr: int = SR) -> np.ndarray | None:
         """Blocking; call via asyncio.to_thread. Returns None for too-short/silent audio."""
+        self.retry_if_failed()
         if not self.available or len(pcm16) < sr * MIN_SECONDS:
             return None
         speech = self._trim_silence(pcm16)

@@ -34,3 +34,41 @@ def test_model_separates_different_signals(monkeypatch):
     assert e1.shape == (256,) and abs(np.linalg.norm(e1) - 1) < 1e-3
     assert float(np.dot(e1, e2)) > 0.5
     assert v.embed(np.zeros(16000, np.int16)) is None       # silence: no voice print
+
+
+def test_model_download_is_safe_when_two_engines_race(tmp_path, monkeypatch):
+    """Two engines downloading at once used to share one .part file; the loser crashed renaming it."""
+    import threading
+    from app.audio import voiceid as v
+    calls = []
+
+    def fake_retrieve(url, dest):
+        calls.append(dest)
+        with open(dest, "wb") as f:
+            f.write(b"x" * 2_000_000)
+
+    monkeypatch.setattr(v.urllib.request, "urlretrieve", fake_retrieve)
+    a, b = v.VoiceID(tmp_path), v.VoiceID(tmp_path)
+    errs = []
+    ts = [threading.Thread(target=lambda x=x: (x._download() if True else None)) for x in (a, b)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert (tmp_path / v.MODEL_FILE).stat().st_size == 2_000_000
+    assert len(set(calls)) == 2 and not errs
+    assert not list(tmp_path.glob("*.part"))
+
+
+def test_failed_load_is_retried(tmp_path, monkeypatch):
+    from app.audio import voiceid as v
+    vid = v.VoiceID(tmp_path)
+    if not vid.available:
+        return
+    monkeypatch.setattr(vid, "_sess", lambda: (_ for _ in ()).throw(OSError("offline")))
+    vid.warm()
+    assert not vid.available and "try again" in vid.reason
+    tried = []
+    monkeypatch.setattr(vid, "_sess", lambda: tried.append(1))
+    vid.retry_if_failed(0)
+    assert tried and vid.available
