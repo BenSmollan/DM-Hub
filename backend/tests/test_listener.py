@@ -131,6 +131,8 @@ def test_canonicalisation_is_conservative(client):
     assert ex.canon("The Sahuagin are up") == "The Sahuagin are up"
     assert ex.canon("a thorn bush and other things") == "a thorn bush and other things"   # lowercase English word kept
     assert ex.canon("Leary's knocked prone") == "Leary's knocked prone"                   # too different: left alone
+    ex.known_words["northern"] = "Northern"
+    assert ex.canon("check out the north farm") == "check out the north farm"            # two real words: not glued
 
 
 def test_glued_numbers_and_name_prefixes(client):

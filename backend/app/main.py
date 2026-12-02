@@ -183,6 +183,15 @@ def create_app(db_url: str | None = None, *, phone: bool | None = None) -> FastA
         return {"adventure": adv, "nodes": cp.adventures.nodes(aid), "scene": a.get("scene"),
                 "visited": a.get("visited", []), "next": cp.adventures.next_scenes(aid, a.get("scene"))}
 
+    @app.get("/api/scene")
+    async def current_scene():
+        """Where the party is (everything needed to run it) and where it's likely to go next."""
+        a = cp.log.state.get("adventure", {})
+        if not a.get("active"):
+            return {"scene": None, "next": []}
+        here = cp.adventures.brief(a["scene"], full=True) if a.get("scene") else None
+        return {"scene": here, "next": cp.adventures.next_scenes(a["active"], a.get("scene"))}
+
     @app.get("/api/adventures/{aid}/next")
     async def adventure_next(aid: int, node: int | None = None):
         return cp.adventures.next_scenes(aid, node or cp.log.state.get("adventure", {}).get("scene"))

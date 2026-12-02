@@ -771,6 +771,8 @@ def _paragraph_children(nodes: list[Node], parent: int, text: str, page: int) ->
         name, desc = m.group(1).strip(), m.group(2).strip()
         if name.split()[0] in NOT_NPC or len(name) < 3 or any(n.kind == "npc" and n.title == name for n in nodes):
             continue
+        if re.search(r"\b(?:says?|said|asks?|asked|replies|replied|whispers?|shouts?|mutters?|adds?|continues?)\b", desc):
+            continue                                 # "Raltar, the man says flatly": a speech tag, not a description
         if not PERSON_RE.search(desc) and not re.match(r"^[A-Z]\w+\s+[A-Z]\w+", name):
             continue                                 # "Chamber, a shield against…" describes a thing
         before = text[:m.start()].rstrip()

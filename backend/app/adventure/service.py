@@ -237,7 +237,7 @@ class Adventures:
                         "flags": sorted({c["kind"] for c in kids if c["kind"] in ("treasure", "secret", "npc", "item")})})
         return out[:5]
 
-    def brief(self, node_id: int) -> dict:
+    def brief(self, node_id: int, full: bool = False) -> dict:
         """What the DM needs to run a place at a glance: page, opening read-aloud, fight, secrets."""
         aid = self.cp.log.state.get("adventure", {}).get("active")
         nodes = self.nodes(aid) if aid else []
@@ -246,11 +246,17 @@ class Adventures:
             return {"id": node_id}
         kids = [c for c in nodes if c["parent_id"] == n["id"] and not c.get("hidden")]
         ra = next((c["body"] for c in kids if c["kind"] == "read_aloud"), "")
-        return {"id": n["id"], "title": n["title"], "page": n["page_start"], "read_aloud": ra[:260],
+        out = {"id": n["id"], "title": n["title"], "page": n["page_start"], "read_aloud": ra if full else ra[:260],
                 "summary": (n["body"] or "")[:200], "encounter": bool(n["data"].get("encounter")),
                 "monsters": [{"name": m["name"], "count": m.get("count", 1)} for m in n["data"].get("monsters", [])],
                 "flags": sorted({c["kind"] for c in kids if c["kind"] in ("treasure", "secret", "npc", "item", "map")}),
                 "visited": n["id"] in set(self.cp.log.state.get("adventure", {}).get("visited", []))}
+        if full:   # every read-aloud passage of the place, in order, and its notable entries
+            out["read_alouds"] = [c["body"] for c in kids if c["kind"] == "read_aloud"]
+            out["entries"] = [{"id": c["id"], "kind": c["kind"], "title": c["title"]} for c in kids
+                              if c["kind"] in ("npc", "secret", "treasure", "item", "map", "statblock", "room", "section")]
+            out["tactics"] = n["data"].get("tactics", "")
+        return out
 
     def node(self, node_id: int) -> dict | None:
         aid = self.cp.log.state.get("adventure", {}).get("active")

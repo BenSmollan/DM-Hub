@@ -173,6 +173,10 @@ export function TravelCard({ s, floating = false }: { s: Suggestion; floating?: 
           <span className="eyebrow">Heading to</span>
           <b>{sc.title}</b>
         </div>
+        {!floating && <>
+          <button className="btn on small" onClick={go}>Go there</button>
+          <button className="btn ghost small" onClick={look}>Just look</button>
+        </>}
         <button className="x" title="Not now" onClick={() => api.post(`/api/suggestions/${s.id}/dismiss`)}>×</button>
       </div>
       {quote && <div className="travel-quote"><span className="muted">{quote[1]}:</span> “{quote[2]}”</div>}
@@ -183,11 +187,11 @@ export function TravelCard({ s, floating = false }: { s: Suggestion; floating?: 
         {sc.flags?.filter((f) => f !== 'map').map((f) => <span key={f}>{f}</span>)}
         {sc.flags?.includes('map') && <span>map</span>}
       </div>
-      {sc.read_aloud && <div className="travel-ra">{sc.read_aloud}{sc.read_aloud.length >= 260 ? '…' : ''}</div>}
-      <div className="row tight">
+      {floating && sc.read_aloud && <div className="travel-ra">{sc.read_aloud}{sc.read_aloud.length >= 260 ? '…' : ''}</div>}
+      {floating && <div className="row tight">
         <button className="btn on" onClick={go}>Go there</button>
         <button className="btn ghost" onClick={look}>Just look</button>
-      </div>
+      </div>}
     </div>
   );
 }

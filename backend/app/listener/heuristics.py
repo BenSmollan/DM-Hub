@@ -163,6 +163,9 @@ class Extractor:
                 word = "".join(re.sub(r"[^A-Za-z]", "", t.group(0)) for t in span)
                 if n == 2 and re.sub(r"[^a-z]", "", span[0].group(0).lower()) in self.known_words:
                     continue
+                # a split name has a stub ("sahuad in") or starts with a capital; "north farm" is two real words
+                if n == 2 and min(len(t.group(0)) for t in span) > 3 and not span[0].group(0)[0].isupper():
+                    continue
                 best = self._closest(word, capitalised=span[0].group(0)[0].isupper(), joined=n == 2)
                 if best:
                     out += [text[last:span[0].start()], best]

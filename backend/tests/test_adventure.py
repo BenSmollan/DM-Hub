@@ -279,7 +279,8 @@ def test_npc_profiles_and_no_sentence_opener_npcs():
     assert nodes[0].kind == "npc" and nodes[0].data["description"].startswith("Elf, Female")
     assert "incense" in nodes[0].data["voice"]
     _paragraph_children(nodes, 0, "Inside, the altar is simple. Behind it is the Chamber, a shield against spirits. "
-                        "Corin Vale, a nervous young farmer, waits by the door.", 1)
+                        "Corin Vale, a nervous young farmer, waits by the door. \"This is Raltar,\" the man says flatly. "
+                        "Raltar, the man says flatly.", 1)
     assert [n.title for n in nodes if n.kind == "npc"] == ["Elder Wenna", "Corin Vale"]
 
 
@@ -357,3 +358,13 @@ def test_travel_uses_the_words_as_heard(client):
     ex.canon = lambda t: t.replace("north farm", "Northern")        # what the corrector did on a real run
     cands, _ = ex.extract([{"id": 1, "text": "I think we should check out the north farm.", "speaker_id": "marcus"}], [])
     assert [(c.tool, c.params) for c in cands] == [("set_scene", {"scene": "1"})]
+
+
+def test_current_scene_for_the_live_screen(client, adventure):
+    r = client.get("/api/scene").json()
+    assert r["scene"] is None and r["next"] and r["next"][0]["why"] == "start here"
+    client.post("/api/tools/set_scene", json={"scene": "flooded nave"})
+    r = client.get("/api/scene").json()
+    sc = r["scene"]
+    assert sc["title"] == "1. Flooded Nave" and sc["read_alouds"][0].startswith("Cold seawater")
+    assert sc["monsters"][0]["name"] == "Sahuagin" and r["next"][0]["title"] == "2. Crypt"

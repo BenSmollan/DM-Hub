@@ -5,6 +5,7 @@ import type { ActionGroup, GameState, Status } from '../lib/types';
 import { InterimLines, ManualLineInput, TranscriptLine, useAutoScroll } from '../components/common';
 import { PromptCard, RefCard, SuggestionCard, dismissCard } from '../components/play';
 import { useRecap } from './Notes';
+import ScenePanel from '../components/Scene';
 
 const MAX_CARDS = 3;
 
@@ -35,6 +36,7 @@ export default function LivePanel() {
   return (
     <div className="live">
       <Strip game={game} />
+      <ScenePanel />
       <section className="cards">
         {items.length === 0 && <div className="card quiet">All quiet. Suggestions, rules answers and reminders appear here, never more than three.</div>}
         {visible.map((c) => <div key={c.key} className="card-slot">{c.node}</div>)}
@@ -60,7 +62,7 @@ function Strip({ game }: { game: GameState }) {
     return (
       <section className="strip">
         <span className="mode">Exploration</span>
-        {(game.adventure?.scene_title || game.location) && <span>📍 {game.adventure?.scene_title || game.location}</span>}
+        {!game.adventure?.active && game.location && <span>📍 {game.location}</span>}
         <span className="party-mini">
           {Object.values(game.characters).map((ch) => {
             const p = game.party[ch.id];

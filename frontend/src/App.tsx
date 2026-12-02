@@ -54,16 +54,18 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); cmdRef.current?.focus(); cmdRef.current?.select(); return; }
-      if (e.altKey && /^[0-9]$/.test(e.key)) {
-        const i = e.key === '0' ? 9 : Number(e.key) - 1;
+      // physical keys (e.code): on a Mac ⌥1 types "¡" and ⌥L types "¬"
+      if (e.altKey && /^Digit[0-9]$/.test(e.code)) {
+        const d = e.code.slice(5);
+        const i = d === '0' ? 9 : Number(d) - 1;
         if (TABS[i]) { e.preventDefault(); setTab(TABS[i].id); }
         return;
       }
-      if (e.altKey && e.key === '-') { e.preventDefault(); setTab('settings'); return; }
+      if (e.altKey && e.code === 'Minus') { e.preventDefault(); setTab('settings'); return; }
       if (isTyping()) return;
       if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
       else if (mod && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) { e.preventDefault(); redo(); }
-      else if (e.altKey && e.key.toLowerCase() === 'l') { e.preventDefault(); toggleListening(); }
+      else if (e.altKey && e.code === 'KeyL') { e.preventDefault(); toggleListening(); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
