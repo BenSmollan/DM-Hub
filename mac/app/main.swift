@@ -76,6 +76,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         config.mediaTypesRequiringUserActionForPlayback = []
         config.websiteDataStore = .default()
+        // the screens change with every update: never show a saved copy of an older version
+        WKWebsiteDataStore.default().removeData(ofTypes: [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache],
+                                                modifiedSince: .distantPast) { log("web cache cleared") }
         web = WKWebView(frame: .zero, configuration: config)
         web.uiDelegate = self
         web.navigationDelegate = self
@@ -193,10 +196,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
 
     func start() {
         log("=== starting (repo \(repoPath))")
-        if healthy() { log("engine already running"); loadApp(); return }
         guard FileManager.default.fileExists(atPath: repoPath + "/backend") else {
             fail("Can't find the DM Copilot folder at \(repoPath). Run “Install DM Copilot” again from the folder you downloaded.")
             return
+        }
+        // 0. never reuse an engine left running by an older version: it would skip the update and serve old code
+        if healthy() {
+            log("an engine is already running: stopping it so the current version starts")
+            status("Stopping an old engine…")
+            runShell(repoPath + "/mac/stop_engines.sh", ["\(port)"])
         }
         // 1. update + install what changed
         let prep = Process()
@@ -247,10 +255,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         fail("The engine didn't answer within a minute.")
     }
 
+    @discardableResult
+    func runShell(_ script: String, _ args: [String]) -> Int32 {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/bash")
+        p.arguments = [script] + args
+        p.environment = shellEnv()
+        if let h = try? FileHandle(forWritingTo: logURL) { h.seekToEndOfFile(); p.standardOutput = h; p.standardError = h }
+        do { try p.run() } catch { log("couldn't run \(script): \(error)"); return -1 }
+        p.waitUntilExit()
+        return p.terminationStatus
+    }
+
     func loadApp() {
         DispatchQueue.main.async {
             self.loadedApp = true
-            self.web.load(URLRequest(url: baseURL))
+            self.web.load(URLRequest(url: baseURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30))
         }
     }
 

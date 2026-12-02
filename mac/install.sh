@@ -7,6 +7,8 @@ NAME="DM Copilot"
 
 echo "Installing DM Copilot from $ROOT"
 echo
+osascript -e 'quit app "DM Copilot"' >/dev/null 2>&1 || true
+bash mac/stop_engines.sh
 bash mac/update.sh | sed 's/^STATUS: /▸ /'
 bash scripts/setup.sh
 

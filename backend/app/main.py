@@ -448,7 +448,8 @@ def create_app(db_url: str | None = None, *, phone: bool | None = None) -> FastA
             f = FRONTEND_DIST / path
             if path and f.is_file() and FRONTEND_DIST in f.resolve().parents:
                 return FileResponse(f)
-            return FileResponse(FRONTEND_DIST / "index.html")
+            # always check for a newer page (assets have hashed names, so they can be cached)
+            return FileResponse(FRONTEND_DIST / "index.html", headers={"Cache-Control": "no-cache"})
     else:
         @app.get("/", include_in_schema=False)
         async def root():

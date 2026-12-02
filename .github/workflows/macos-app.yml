@@ -25,16 +25,26 @@ jobs:
           plutil -lint "build/DM Copilot.app/Contents/Info.plist"
           codesign --verify --verbose "build/DM Copilot.app"
           /usr/libexec/PlistBuddy -c "Print :NSMicrophoneUsageDescription" "build/DM Copilot.app/Contents/Info.plist"
+      - name: Leave an old engine running (as an older version or the browser launcher would)
+        run: |
+          cd backend && nohup .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8765 > /tmp/old-engine.log 2>&1 &
+          for i in $(seq 1 60); do curl -fsS -m 2 http://127.0.0.1:8765/api/status >/dev/null && break; sleep 1; done
+          lsof -ti tcp:8765 -sTCP:LISTEN | head -1 > /tmp/old.pid; echo "old engine pid $(cat /tmp/old.pid)"
       - name: Launch it and wait for the interface
         run: |
           mkdir -p ~/Library/Logs
           open "build/DM Copilot.app"
+          sleep 8
           for i in $(seq 1 120); do
             curl -fsS -m 2 http://127.0.0.1:8765/api/status >/dev/null && break
             sleep 2
           done
           curl -fsS http://127.0.0.1:8765/api/status | head -c 300; echo
           sleep 12
+          new=$(lsof -ti tcp:8765 -sTCP:LISTEN | head -1); echo "engine pid now $new"
+          if [ "$new" = "$(cat /tmp/old.pid)" ]; then echo "THE APP REUSED THE OLD ENGINE"; exit 1; fi
+          grep -q "stopping it so the current version starts" ~/Library/Logs/"DM Copilot.log" && echo "old engine replaced"
+          curl -fsSI http://127.0.0.1:8765/ | grep -i "cache-control: no-cache"
           pgrep -fl "DM Copilot" || true
           osascript -e 'tell application "System Events" to get {name, title of every window} of process "DM Copilot"' || true
           screencapture -x shot.png
