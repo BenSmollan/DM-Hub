@@ -295,7 +295,7 @@ class Copilot:
             row = TranscriptLine(session_id=self.session_id, channel=channel, epoch=epoch, diar_label=diar_label,
                                  person_id=person_id, speaker_source=speaker_source, speaker_conf=speaker_conf,
                                  text=fixed, raw_text=text, t_start=t_start, t_end=t_end, confidence=confidence,
-                                 provider=provider)
+                                 provider=provider, embedding=embedding.astype("float32").tobytes() if embedding is not None else None)
             s.add(row)
             s.flush()
             line = self._line_dict(row)
@@ -440,12 +440,21 @@ class Copilot:
         self._voice_counts = {pid: len(v) for pid, v in samples.items()}
 
     def _learn_voices(self, gid: str, evs: list[NewEvent]) -> None:
+        """Every time the DM says who really spoke a line, that line's voice becomes a sample for that person
+        (undoing the correction removes it again)."""
         added = 0
         with session_scope() as s:
             for e in evs:
-                if e.type == "line_speaker_set" and e.payload["person_id"] and e.payload["line_id"] in self.line_emb:
+                if e.type != "line_speaker_set" or not e.payload["person_id"]:
+                    continue
+                emb = self.line_emb.get(e.payload["line_id"])
+                if emb is None:                                   # an older line: its voice print is stored with it
+                    row = s.get(TranscriptLine, e.payload["line_id"])
+                    if row is not None and row.embedding and len(row.embedding) == 256 * 4:
+                        emb = np.frombuffer(row.embedding, dtype=np.float32)
+                if emb is not None:
                     s.add(VoiceSample(campaign_id=self.campaign_id, person_id=e.payload["person_id"], source="correction" + VOICE_MODEL_TAG,
-                                      embedding=self.line_emb[e.payload["line_id"]].tobytes(), group_id=gid))
+                                      embedding=emb.astype(np.float32).tobytes(), group_id=gid))
                     added += 1
         if added:
             self._refresh_voice_profiles()

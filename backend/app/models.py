@@ -76,6 +76,7 @@ class TranscriptLine(Base):
     raw_text: Mapped[str] = mapped_column(Text, default="")  # exactly what the STT returned
     confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
     provider: Mapped[str] = mapped_column(String(30), default="")
+    embedding: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)   # voice print (float32 x256)
 
 
 class VoiceSample(Base):

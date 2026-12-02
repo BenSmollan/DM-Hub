@@ -104,7 +104,14 @@ function People() {
     <div className="narrow">
       <h2>People at the table</h2>
       <p className="muted">Enrol each voice once (about 10 seconds). Speech from a phone mic is always attributed to its owner;
-        on the shared room mic the copilot matches voices and leaves a line as “Unknown” rather than guess. Relabelling a line teaches it.</p>
+        on the shared room mic the copilot matches voices and leaves a line as an unnamed “Voice 1, 2…” rather than guess.</p>
+      <ul className="muted small tips">
+        <li><b>Enrol everyone from their own seat</b>, with the same mic you play with: distance and room echo change how a voice
+          sounds, and matching is far better when enrolment sounds like the game.</li>
+        <li><b>Correcting a line teaches it.</b> Every line you relabel becomes an extra sample of that person’s voice, recorded
+          right there at the table; “all of Voice N” relabels a whole group at once.</li>
+        <li>For anyone it keeps confusing, a <b>phone mic</b> is always exact.</li>
+      </ul>
       {status && !status.voice.available && <div className="card warn">{status.voice.reason}. Phone mics and manual relabelling still work.</div>}
       {people.map((p) => <PersonRow key={p.id} p={p} samples={status?.voice.counts[p.id] ?? 0} />)}
       {adding ? <PersonForm onDone={() => setAdding(false)} /> : <button className="btn ghost" onClick={() => setAdding(true)}>+ Add person</button>}

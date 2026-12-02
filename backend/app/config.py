@@ -75,7 +75,7 @@ RUNTIME_DEFAULTS: dict = {
         "claude-opus-5-5": [4.00, 20.00, 0.20, 5.00],
     },
     # Voice identification
-    "voice_match_threshold": 0.45,
+    "voice_match_threshold": 0.38,       # tuned on a simulated table (laptop mic, room echo, 0.5–2.5 m away)
     # Listener (Phase 2)
     "listener_mode": "auto",             # auto (Claude if a key is set, else offline rules) | rules | off
     "auto_apply_confidence": 0.85,       # at or above: apply automatically with Undo; below: "Apply?" card

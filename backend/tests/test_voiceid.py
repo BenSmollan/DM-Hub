@@ -162,3 +162,33 @@ def test_whisper_gives_one_line_per_sentence_with_word_times(monkeypatch):
     assert [r.text for r in res] == ["We open the door.", "Roll for initiative.", "I attack the goblin."]
     assert res[1].start == 32.4 and res[1].words[0][0] == "Roll" and res[1].words[0][1] == 32.4
     assert seen["vad_filter"] is True and seen["word_timestamps"] is True
+
+
+def test_corrections_made_at_the_table_count_even_if_enrolment_sounded_different(tmp_path):
+    """Once a few corrected lines exist, a new line close to them matches even if it's far from the
+    enrolment-dominated average."""
+    import numpy as np
+    from app.audio import voiceid as v
+    vid = v.VoiceID(tmp_path)
+    enrol = _unit([1, 0, 0, 0] + [0] * 252)
+    table = [_unit([0.3, 1, 0.05 * i, 0] + [0] * 252) for i in range(3)]    # how they sound across the table
+    other = _unit([0, 0, 0, 1] + [0] * 252)
+    vid.set_samples({"marcus": [enrol] * 8 + table, "priya": [other]})
+    new_line = _unit([0.3, 1, 0.08, 0] + [0] * 252)
+    assert float(new_line @ vid.profiles["marcus"]) < 0.75                  # the plain average is pulled away
+    assert vid.score(new_line, "marcus") > 0.9
+    assert vid.match(new_line, 0.38)[0] == "marcus"
+
+
+def test_relabelling_an_old_line_still_teaches(client):
+    """Line voice prints are stored with the transcript, so a correction after a restart still adds a sample."""
+    import numpy as np
+    cp = client.app_state.cp
+    if not cp.voice.available:
+        return
+    import asyncio
+    e = _unit(list(np.random.default_rng(1).standard_normal(256)))
+    line = asyncio.run(cp.ingest_line(text="I search the chest.", channel="room:x", embedding=e, listen=False))
+    cp.line_emb.clear()                                                      # as after a restart
+    client.post("/api/tools/set_line_speaker", json={"line_id": line["id"], "person": "marcus"})
+    assert cp._voice_counts.get("marcus", 0) >= 1

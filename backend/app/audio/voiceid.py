@@ -179,19 +179,32 @@ class VoiceID:
         return emb / (np.linalg.norm(emb) + 1e-9)
 
     def set_samples(self, samples: dict[str, list[np.ndarray]]) -> None:
-        profiles = {}
+        profiles, banks = {}, {}
         for pid, embs in samples.items():
             embs = [e for e in embs if e is not None and e.shape == (256,)]   # ignore voice prints from older models
             if embs:
-                c = np.mean(np.stack(embs), axis=0)
+                st = np.stack(embs)
+                c = st.mean(axis=0)
                 profiles[pid] = c / (np.linalg.norm(c) + 1e-9)
-        self.profiles = profiles
+                banks[pid] = st / (np.linalg.norm(st, axis=1, keepdims=True) + 1e-9)
+        self.profiles, self.banks = profiles, banks
+
+    def score(self, emb: np.ndarray, pid: str) -> float:
+        """How much this voice sounds like the person: their average voice print, or, once corrections have
+        added samples from the table itself, the closest few of those (a correction made in this room, from
+        that seat, counts for more than an enrolment recorded differently)."""
+        s = float(emb @ self.profiles[pid])
+        bank = getattr(self, "banks", {}).get(pid)
+        if bank is not None and len(bank) >= 3:
+            top = np.sort(bank @ emb)[-2:]
+            s = max(s, float(top.mean()) - 0.03)
+        return s
 
     def match(self, emb: np.ndarray, threshold: float) -> tuple[str | None, float]:
         """Best enrolled person if similarity clears the threshold *and* beats the runner-up clearly."""
         if emb is None or not self.profiles:
             return None, 0.0
-        scores = sorted(((float(np.dot(emb, c)), pid) for pid, c in self.profiles.items()), reverse=True)
+        scores = sorted(((self.score(emb, pid), pid) for pid in self.profiles), reverse=True)
         best, pid = scores[0]
         margin = best - scores[1][0] if len(scores) > 1 else 1.0
         if best >= threshold and margin >= 0.08:
