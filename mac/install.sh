@@ -9,6 +9,19 @@ echo "Installing DM Copilot from $ROOT"
 echo
 bash scripts/setup.sh
 
+echo
+if bash mac/build_app.sh; then
+  osascript -e 'quit app "DM Copilot"' >/dev/null 2>&1 || true
+  echo
+  echo "Open DM Copilot from Applications. To keep it in the Dock: right-click its Dock icon → Options → Keep in Dock."
+  echo "The first time you start listening, macOS asks to let DM Copilot use the microphone: choose Allow."
+  open -R "/Applications/DM Copilot.app" 2>/dev/null || open -R "$HOME/Applications/DM Copilot.app" 2>/dev/null || true
+  exit 0
+fi
+echo
+echo "Couldn't build the native app (see above). Installing the simpler launcher instead (opens in a browser window)."
+echo "To get the native app later: run  xcode-select --install  then double-click Install DM Copilot again."
+
 DEST="/Applications"
 [ -w "$DEST" ] || DEST="$HOME/Applications"
 mkdir -p "$DEST"

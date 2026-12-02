@@ -21,9 +21,12 @@ Players never see it. It never speaks aloud.
 3. Open **DM Copilot** from Applications or Launchpad. To keep it in the Dock: right-click its Dock icon →
    *Options → Keep in Dock*.
 
-Each time it starts it quietly downloads the latest version from GitHub (your data and keys are never touched),
-starts in the background and opens its own window. Close the window and click the Dock icon to bring it back;
-quit DM Copilot (⌘Q on its Dock icon) to stop it. Problems are logged to `~/Library/Logs/DM Copilot.log`.
+DM Copilot is a native Mac app (Swift + the system WebKit view, compiled on your Mac by the installer; it needs
+Xcode Command Line Tools, which git already installed): its own window, Dock icon and menus, ⌘Q to quit, the
+standard macOS microphone permission prompt, exports saved to Downloads. Each time it starts it downloads the
+latest version from GitHub (your data and keys are never touched), installs what changed, and rebuilds itself if
+the app code changed. Close the window and click the Dock icon to bring it back. Help → Open Log shows what
+happened (`~/Library/Logs/DM Copilot.log`).
 
 The app runs on http://localhost:8765. Developers can still run `./dev.sh` (hot reload on :5173).
 

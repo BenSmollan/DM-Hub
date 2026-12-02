@@ -1,0 +1,55 @@
+name: macOS app
+
+# Builds the native app on a real Mac, starts it, and takes a screenshot of the window.
+on:
+  push:
+    branches: [main]
+    paths: ["mac/**", "frontend/src/**", "backend/app/**", ".github/workflows/macos-app.yml"]
+  workflow_dispatch:
+
+jobs:
+  app:
+    runs-on: macos-14
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install everything (same script the app uses)
+        run: bash scripts/setup.sh
+      - name: Build the app
+        run: bash mac/build_app.sh --out build
+      - name: Check the bundle
+        run: |
+          plutil -lint "build/DM Copilot.app/Contents/Info.plist"
+          codesign --verify --verbose "build/DM Copilot.app"
+          /usr/libexec/PlistBuddy -c "Print :NSMicrophoneUsageDescription" "build/DM Copilot.app/Contents/Info.plist"
+      - name: Launch it and wait for the interface
+        run: |
+          mkdir -p ~/Library/Logs
+          open "build/DM Copilot.app"
+          for i in $(seq 1 120); do
+            curl -fsS -m 2 http://127.0.0.1:8765/api/status >/dev/null && break
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8765/api/status | head -c 300; echo
+          sleep 12
+          pgrep -fl "DM Copilot" || true
+          osascript -e 'tell application "System Events" to get {name, title of every window} of process "DM Copilot"' || true
+          screencapture -x shot.png
+      - name: Quit and check the engine stops
+        run: |
+          osascript -e 'quit app "DM Copilot"'
+          sleep 6
+          if curl -fsS -m 2 http://127.0.0.1:8765/api/status >/dev/null; then echo "ENGINE STILL RUNNING"; exit 1; else echo "engine stopped"; fi
+      - name: Log
+        if: always()
+        run: tail -n 80 ~/Library/Logs/"DM Copilot.log" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-app
+          path: |
+            shot.png
+            ~/Library/Logs/DM Copilot.log
