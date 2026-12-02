@@ -593,6 +593,11 @@ def _map_pin_upsert(s, p):
     m["pins"][pin["id"]] = {**m["pins"].get(pin["id"], {}), **pin}
 
 
+@reducer("player_screen_set")
+def _player_screen_set(s, p):
+    s["player_screen"] = {**s.get("player_screen", {"map": None, "follow": True, "blank": False}), **p}
+
+
 @reducer("map_pin_remove")
 def _map_pin_remove(s, p):
     _map(s, p["map_id"])["pins"].pop(p["pin_id"], None)

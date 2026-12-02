@@ -1076,3 +1076,25 @@ def update_map(ctx: ToolContext, p: MapUpdate) -> list[NewEvent]:
         return []
     what = "party marker moved" if "party" in fields else "grid" if "grid" in fields else ", ".join(fields)
     return [NewEvent("map_update", {"map_id": p.map_id, "fields": fields}, f"Map: {what}")]
+
+
+class PlayerScreen(BaseModel):
+    map_id: Optional[str] = Field(None, description="Map to show on the player screen")
+    follow: Optional[bool] = Field(None, description="Switch to the map of wherever the party is")
+    blank: Optional[bool] = Field(None, description="Hide everything (e.g. while the DM prepares a reveal)")
+
+
+@tool("player_screen", "Choose what the player screen (TV / second monitor) shows.", PlayerScreen)
+def player_screen(ctx: ToolContext, p: PlayerScreen) -> list[NewEvent]:
+    fields = p.model_dump(exclude_none=True)
+    if "map_id" in fields:
+        fields["map"] = fields.pop("map_id")
+        fields.setdefault("follow", False)          # picking a map by hand stops the auto-follow
+    if not fields:
+        return []
+    cur = ctx.state.get("player_screen", {})
+    if all(cur.get(k) == v for k, v in fields.items()):
+        return []
+    what = ("Player screen hidden" if fields.get("blank") else "Player screen showing again" if fields.get("blank") is False
+            else "Player screen follows the party" if fields.get("follow") else "Player screen shows a chosen map")
+    return [NewEvent("player_screen_set", fields, what)]

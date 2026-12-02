@@ -142,6 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
             mi("Close Window", #selector(NSWindow.performClose(_:)), "w"),
             .separator(),
             mi("DM Copilot", #selector(showMain), "1", target: self),
+            mi("Player Screen", #selector(openPlayerScreen), "2", target: self),
         ])
         add("Help", [
             mi("Open Log", #selector(openLog), target: self),
@@ -156,6 +157,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     @objc func zoomOut() { web.pageZoom = max(0.6, web.pageZoom - 0.1) }
     @objc func zoomReset() { web.pageZoom = 1.0 }
     @objc func showMain() { window.makeKeyAndOrderFront(nil) }
+
+    /// A second window for the TV / second monitor facing the players: the map with only what they know,
+    /// whose turn it is, how the party is doing. On a second display it opens there, full screen.
+    var playerWindow: NSWindow?
+    @objc func openPlayerScreen() {
+        if let w = playerWindow { w.makeKeyAndOrderFront(nil); return }
+        let cfg = WKWebViewConfiguration()
+        cfg.websiteDataStore = .default()
+        let pv = WKWebView(frame: .zero, configuration: cfg)
+        let screens = NSScreen.screens
+        let target = screens.count > 1 ? screens[1] : (NSScreen.main ?? screens[0])
+        let size = NSSize(width: min(1280, target.visibleFrame.width), height: min(800, target.visibleFrame.height))
+        let w = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                         styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        w.title = "DM Copilot · Player screen"
+        w.titlebarAppearsTransparent = true
+        w.appearance = NSAppearance(named: .darkAqua)
+        w.backgroundColor = NSColor(red: 0.03, green: 0.027, blue: 0.02, alpha: 1)
+        w.contentView = pv
+        w.isReleasedWhenClosed = false
+        w.collectionBehavior = [.fullScreenPrimary]
+        let vf = target.visibleFrame
+        w.setFrameOrigin(NSPoint(x: vf.midX - size.width / 2, y: vf.midY - size.height / 2))
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { [weak self] _ in
+            self?.playerWindow = nil
+        }
+        playerWindow = w
+        pv.load(URLRequest(url: baseURL.appendingPathComponent("table"), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30))
+        w.makeKeyAndOrderFront(nil)
+        if screens.count > 1 { w.toggleFullScreen(nil) }
+        log("player screen opened on \(screens.count > 1 ? "the second display" : "this display")")
+    }
     @objc func openLog() { NSWorkspace.shared.open(logURL) }
     @objc func openData() { NSWorkspace.shared.open(URL(fileURLWithPath: repoPath).appendingPathComponent("data")) }
     @objc func openGitHub() { NSWorkspace.shared.open(URL(string: "https://github.com/BenSmollan/DM-Hub")!) }
@@ -314,7 +347,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let u = navigationAction.request.url { NSWorkspace.shared.open(u) }   // target=_blank → default browser
+        if let u = navigationAction.request.url {
+            if (u.host == "127.0.0.1" || u.host == "localhost") && u.path.hasPrefix("/table") {
+                openPlayerScreen()                                           // our own player-screen window
+            } else {
+                NSWorkspace.shared.open(u)                                   // target=_blank → default browser
+            }
+        }
         return nil
     }
 

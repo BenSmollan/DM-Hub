@@ -82,3 +82,16 @@ def test_named_map_labels_link_to_places():
                                  {"label": "The Residential Area", "name": "", "x": 20, "y": 60},
                                  {"label": "The Northern Barn", "name": "", "x": 80, "y": 10}], {}, places)
     assert [p["node_id"] for p in pins] == [10, 11, None]        # a barn isn't the farm: no guess
+
+
+def test_player_screen_choice_is_undoable(client):
+    t = lambda n, **p: client.post(f"/api/tools/{n}", json=p)  # noqa: E731
+    t("player_screen", map_id="u1")
+    st = client.get("/api/state").json()["player_screen"]
+    assert st["map"] == "u1" and st["follow"] is False
+    t("player_screen", blank=True)
+    assert client.get("/api/state").json()["player_screen"]["blank"] is True
+    t("undo")
+    assert client.get("/api/state").json()["player_screen"]["blank"] is False
+    t("player_screen", follow=True)
+    assert client.get("/api/state").json()["player_screen"]["follow"] is True

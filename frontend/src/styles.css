@@ -726,3 +726,42 @@ table.privacy td.ok { color: var(--ok); }
 .travel-tab svg { color: var(--ok); }
 .travel-tab b { font-family: var(--font-display); font-weight: 650; }
 .rail button:focus-visible { outline-offset: -3px; }
+
+/* ---------- player screen (TV / second monitor) ---------- */
+.ps { position: fixed; inset: 0; display: grid; grid-template-columns: 1fr minmax(300px, 24vw); background: #080705; color: var(--text); font-size: 1.25rem; }
+.ps-wait { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; color: var(--muted); font-family: var(--font-display); font-style: italic; }
+.ps-sigil { color: var(--accent); opacity: .55; filter: drop-shadow(0 0 24px #e2aa4c66); animation: breathe 5s ease-in-out infinite; }
+@keyframes breathe { 50% { opacity: .85; transform: scale(1.04); } }
+.ps-map { position: relative; display: grid; place-items: center; overflow: hidden; padding: 2vh 2vw;
+  background: radial-gradient(circle at 50% 45%, #1d1912, #060504 75%); }
+.ps-nomap { color: var(--accent); }
+.ps-map-frame { position: relative; width: min(100%, calc(94vh / var(--ar, .7))); }
+.ps-map-frame img { display: block; width: 100%; height: auto; border-radius: 6px; box-shadow: 0 30px 80px -30px #000, 0 0 0 1px #ffffff10; animation: rise .6s ease both; }
+.ps-pin { position: absolute; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none; }
+.ps-pin .ps-dot { display: block; width: 16px; height: 16px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px #000a, 0 0 14px var(--accent); }
+.ps-pin .lbl { font: 600 1rem/1.1 var(--font-display); background: #0b0907d9; padding: 3px 9px; border-radius: 6px; white-space: nowrap; }
+.ps-pin.here .ps-dot { background: var(--ok); box-shadow: 0 0 0 4px #000a, 0 0 20px var(--ok); }
+.ps-party { position: absolute; transform: translate(-50%, -125%); font-size: 46px; filter: drop-shadow(0 3px 4px #000); animation: bob 1.8s ease-in-out infinite; }
+.ps-side { display: flex; flex-direction: column; gap: 18px; padding: 3vh 1.6vw; background: linear-gradient(180deg, #16120d, #0d0b08); border-left: 1px solid var(--line-soft); overflow: hidden; }
+.ps-head { display: flex; flex-direction: column; gap: 6px; }
+.ps-campaign { font-size: .75rem; font-weight: 800; letter-spacing: .2em; text-transform: uppercase; color: var(--muted); }
+.ps-place { font: 650 2rem/1.1 var(--font-display); font-variation-settings: "SOFT" 80, "opsz" 72; color: var(--accent-hi); }
+.ps-round { font: 700 1.6rem/1 var(--font-display); color: #ff8f73; margin-bottom: 6px; }
+.ps-turns, .ps-party-list { display: flex; flex-direction: column; gap: 10px; }
+.ps-turn, .ps-pc { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; padding: 10px 14px; border-radius: 12px;
+  background: #1c1813; border: 1px solid var(--line-soft); transition: all .3s; }
+.ps-turn .nm, .ps-pc .nm { font-weight: 700; font-size: 1.3rem; }
+.ps-turn.now { border-color: var(--accent); background: linear-gradient(90deg, #3a2c14, #1c1813); box-shadow: 0 0 40px -14px var(--accent); transform: scale(1.03); }
+.ps-turn.foe .nm { color: #ffb3a0; }
+.ps-turn.down, .ps-pc.down { opacity: .45; }
+.ps-turn .conds, .ps-pc .conds { grid-column: 1 / -1; font-size: .95rem; color: #f3cf8f; }
+.look { font: italic 1.05rem var(--font-read); color: var(--muted); }
+.look.l-hurt { color: #e8d46e; } .look.l-bloodied { color: var(--warn); } .look.l-near-death, .look.l-down { color: #ff8a6a; }
+.ps-hp { position: relative; width: 150px; height: 26px; border-radius: 7px; background: #0b0907; overflow: hidden; box-shadow: 0 0 0 1px var(--line) inset; }
+.ps-hp .fill { position: absolute; inset: 0 auto 0 0; background: linear-gradient(180deg, #8fd0a7, #4f9a6e); transition: width .5s; }
+.ps-hp.mid .fill { background: linear-gradient(180deg, #e3cd6a, #b39a2c); }
+.ps-hp.low .fill, .ps-hp.down .fill { background: linear-gradient(180deg, #f07a5c, #b23a1f); }
+.ps-hp .v { position: relative; display: block; text-align: center; font-weight: 800; font-size: .95rem; line-height: 26px; text-shadow: 0 1px 2px #000; }
+.ps-offline { margin-top: auto; color: var(--warn); font-size: .9rem; }
+@media (max-width: 900px) { .ps { grid-template-columns: 1fr; grid-template-rows: 1fr auto; } .ps-side { border-left: 0; } }
+.ps-turn .rolling { font: italic 400 .95rem var(--font-read); color: var(--muted); }

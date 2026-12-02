@@ -39,6 +39,7 @@ export default function MapPanel() {
   }, [map?.adventure_id, JSON.stringify(game.adventure?.edits ?? {})]);
 
   const ms = map ? game.maps?.[map.id] : undefined;
+  const ps = game.player_screen ?? { map: null, follow: true, blank: false };
   const pins: Pin[] = Object.values(ms?.pins ?? {}) as Pin[];
   const grid = ms?.grid ?? { on: false, size: 5, dx: 0, dy: 0, feet: 5 };
   const scene = game.adventure?.scene;
@@ -146,6 +147,16 @@ export default function MapPanel() {
         </div>
         <label className="row tight small"><input type="checkbox" checked={playersView} onChange={(e) => setPlayersView(e.target.checked)} />
           Players’ view (only revealed and visited)</label>
+        <h4>Player screen</h4>
+        <p className="muted small" style={{ margin: 0 }}>For a TV or second monitor: the map with only what the players know, whose turn it is, how the party is doing.</p>
+        <div className="row tight">
+          <button className="btn small" onClick={() => window.open('/table', 'dmc-table')}>Open</button>
+          {map && <button className={`btn small ${ps.map === map.id && !ps.follow ? 'on' : ''}`} onClick={() => tool('player_screen', { map_id: map.id })}>Show this map</button>}
+        </div>
+        <label className="row tight small"><input type="checkbox" checked={ps.follow} onChange={(e) => tool('player_screen', { follow: e.target.checked })} />
+          Follow the party</label>
+        <label className="row tight small"><input type="checkbox" checked={ps.blank} onChange={(e) => tool('player_screen', { blank: e.target.checked })} />
+          Hide everything (for a reveal)</label>
         <h4>Grid</h4>
         <label className="row tight small"><input type="checkbox" checked={!!grid.on} onChange={(e) => tool('update_map', { map_id: map!.id, grid_on: e.target.checked })} /> Show grid</label>
         {grid.on && <>

@@ -87,6 +87,7 @@ export interface GameState {
   line_edits: Record<string, { text?: string; person_id?: string | null }>;
   diar_map: Record<string, string>;
   notes: { id: string; text: string; kind: string; ts: string }[];
+  player_screen?: { map: string | null; follow: boolean; blank: boolean };
 }
 
 export interface Line {
