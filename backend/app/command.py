@@ -151,7 +151,7 @@ async def _llm(cp: "Copilot", text: str, actor: str) -> dict:
     groups, notes, ok = [], [], True
     for _round in range(2):
         resp = await client.messages.create(
-            model=model, max_tokens=2048, tools=tools,
+            model=model, max_tokens=6000, tools=tools,
             system=[{"type": "text", "text": SYSTEM, "cache_control": {"type": "ephemeral"}}],
             output_config={"effort": "low"}, messages=messages)
         cp.record_llm_usage(model, resp.usage, "command")

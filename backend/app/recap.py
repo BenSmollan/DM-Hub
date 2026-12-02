@@ -123,8 +123,10 @@ async def generate(cp: "Copilot", session_id: int, client=None) -> dict:
             import anthropic
             client = client or anthropic.AsyncAnthropic(api_key=env.anthropic_api_key, timeout=120, max_retries=1)
             model = cp.settings()["llm_heavy_model"]
-            msg = await client.messages.create(
-                model=model, max_tokens=4000, system=RECAP_SYSTEM, output_config={"effort": "low"},
+            from .claude import heavy
+            api, extra = heavy(client, model)
+            msg = await api.create(
+                model=model, max_tokens=12000, system=RECAP_SYSTEM, output_config={"effort": "low"}, **extra,
                 messages=[{"role": "user", "content": "Facts from the session (DM-only secrets already removed):\n"
                            + json.dumps({k: v for k, v in f.items() if k not in ("lines",)}, default=str)}])
             cp.record_llm_usage(model, msg.usage, "recap")

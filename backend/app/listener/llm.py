@@ -127,7 +127,7 @@ async def llm_extract(cp: "Copilot", new_lines: list[dict], context: list[dict],
     client = client or anthropic.AsyncAnthropic(api_key=env.anthropic_api_key, timeout=12, max_retries=1)
     model = cp.settings()["llm_live_model"]
     resp = await client.messages.create(
-        model=model, max_tokens=2048, tools=[REPORT_TOOL],
+        model=model, max_tokens=6000, tools=[REPORT_TOOL],
         system=[{"type": "text", "text": SYSTEM.replace("{tools}", _tool_reference()), "cache_control": {"type": "ephemeral"}}],
         output_config={"effort": "low"},
         messages=[{"role": "user", "content": build_context(cp, new_lines, context)}])

@@ -116,7 +116,7 @@ async def with_claude(cp: "Copilot", kind: str, opts: dict, base: dict, client=N
     ctx = {"campaign": st["campaign"]["name"], "where": st.get("adventure", {}).get("scene_title") or st.get("location"),
            "recent_table_talk": [ln["text"] for ln in cp.recent_lines(8)], "request": kind, "options": opts, "draft": base}
     msg = await client.messages.create(
-        model=model, max_tokens=1500, output_config={"effort": "low", "format": {"type": "json_schema", "schema": {
+        model=model, max_tokens=5000, output_config={"effort": "low", "format": {"type": "json_schema", "schema": {
             "type": "object", "additionalProperties": False, "required": ["title", "items"],
             "properties": {"title": {"type": "string"}, "items": {"type": "array", "items": {"type": "string"}}}}}},
         system="You help a Dungeon Master improvise at the table. Rewrite the draft so it fits the place and the "

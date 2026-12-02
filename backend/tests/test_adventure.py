@@ -384,3 +384,13 @@ def test_offline_command_bar_moves_fights_and_reads_table_talk(client, adventure
     client.post("/api/tools/end_combat", json={})
     assert cmd("go to the bell tower")["ok"] and client.get("/api/state").json()["adventure"]["scene_title"] == "3. Bell Tower"
     assert not cmd("frobnicate the widgets")["ok"]
+
+
+def test_heavy_calls_ask_for_refusal_fallback():
+    from types import SimpleNamespace
+    from app.claude import FALLBACK_BETA, heavy
+    plain, beta = SimpleNamespace(name="plain"), SimpleNamespace(name="beta")
+    api, extra = heavy(SimpleNamespace(messages=plain, beta=SimpleNamespace(messages=beta)), "claude-opus-5-5")
+    assert api is beta and extra == {"betas": [FALLBACK_BETA], "fallbacks": "default"}
+    assert heavy(SimpleNamespace(messages=plain), "claude-opus-5-5") == (plain, {})          # test doubles
+    assert heavy(SimpleNamespace(messages=plain, beta=SimpleNamespace(messages=beta)), "claude-haiku-5-5")[1] == {}

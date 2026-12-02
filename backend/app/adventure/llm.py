@@ -17,6 +17,7 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ..claude import heavy
 from .ingest import Line, Node, heading_key
 
 if TYPE_CHECKING:
@@ -111,9 +112,10 @@ async def structure(cp: "Copilot", lines: list[Line], pages: int, progress, clie
         text = _window_text(lines, first, last, body_size)
         if len(text) < 150:
             return None
+        api, extra = heavy(client, model)
         async with sem:
-            async with client.messages.stream(
-                    model=model, max_tokens=32000, system=STRUCTURE_SYSTEM,
+            async with api.stream(
+                    model=model, max_tokens=32000, system=STRUCTURE_SYSTEM, **extra,
                     messages=[{"role": "user", "content": f"<pages first=\"{first}\" last=\"{last}\">\n{text}\n</pages>"}],
                     output_config={"effort": "medium", "format": {"type": "json_schema", "schema": STRUCTURE_SCHEMA}}) as stream:
                 msg = await stream.get_final_message()
@@ -166,9 +168,10 @@ async def look_at_maps(cp: "Copilot", maps: list[dict], image_dir: Path, progres
             log.warning("map image unreadable: %s", e)
             return
         caption = f' The page caption near it reads: "{m["caption"]}".' if m.get("caption") else ""
+        api, extra = heavy(client, model)
         async with sem:
-            msg = await client.messages.create(
-                model=model, max_tokens=4000, system=MAP_SYSTEM,
+            msg = await api.create(
+                model=model, max_tokens=12000, system=MAP_SYSTEM, **extra,
                 messages=[{"role": "user", "content": [
                     {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": data}},
                     {"type": "text", "text": f"Image from page {m['page']}.{caption}"}]}],
