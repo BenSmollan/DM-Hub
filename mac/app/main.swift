@@ -82,10 +82,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         if #available(macOS 13.3, *) { web.isInspectable = true }
 
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900),
-                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
         window.title = "DM Copilot"
         window.titlebarAppearsTransparent = true
+        window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = NSColor(red: 0.06, green: 0.067, blue: 0.082, alpha: 1)
         window.minSize = NSSize(width: 1000, height: 680)
         window.contentView = web
