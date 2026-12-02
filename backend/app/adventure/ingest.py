@@ -244,20 +244,14 @@ def _order_columns(rows: list[dict], width: float) -> list[dict]:
     return out
 
 
-def extract_pages(path: Path, image_dir: Path, progress: Progress) -> tuple[list[Line], list[dict], int]:
+def _read_page_range(path: str, first: int, last: int) -> list[list[dict]]:
+    """Text rows (with size, font, boxed, edge) for pages first..last (1-based, inclusive). Module-level so worker
+    processes can run it: the PDF parser is pure Python and single-threaded, so long books read in parallel."""
     import pdfplumber
-    image_dir.mkdir(parents=True, exist_ok=True)
-    progress(0.04, "Looking for maps and illustrations")
-    inv = _inventory(path)
-    n = len(inv)
-    # Backgrounds: a full-page image whose pixel size repeats across many pages (parchment, borders)
-    big = Counter(im["px"] for pg in inv for im in pg["imgs"] if im["frac"] >= 0.5)
-    bg_px = {px for px, c in big.items() if c >= max(3, 0.3 * n)}
-
-    raw_pages: list[list[dict]] = []
-    with pdfplumber.open(str(path)) as pdf:
-        for pno, page in enumerate(pdf.pages, start=1):
-            progress(0.06 + 0.5 * pno / n, f"Reading page {pno}/{n}")
+    out: list[list[dict]] = []
+    with pdfplumber.open(path) as pdf:
+        for pno in range(first, last + 1):
+            page = pdf.pages[pno - 1]
             area = page.width * page.height
             boxes = [(r["x0"], r["top"], r["x1"], r["bottom"]) for r in page.rects
                      if _filled(r) and 0.02 * area < (r["x1"] - r["x0"]) * (r["bottom"] - r["top"]) < 0.6 * area]
@@ -292,7 +286,47 @@ def extract_pages(path: Path, image_dir: Path, progress: Progress) -> tuple[list
                                  "italic": "italic" in font or "oblique" in font,
                                  "boxed": any(b[0] <= cx <= b[2] and b[1] <= cy <= b[3] for b in boxes),
                                  "edge": g[0]["top"] < page.height * 0.07 or g[0]["top"] > page.height * 0.93})
-            raw_pages.append(_order_columns(rows, page.width))
+            out.append(_order_columns(rows, page.width))
+    return out
+
+
+def _read_all_pages(path: Path, n: int, progress: Progress) -> list[list[dict]]:
+    import os
+    workers = min(6, (os.cpu_count() or 1) - 1)
+    if n < 24 or workers < 2:
+        out = []
+        for a in range(1, n + 1, 4):
+            out += _read_page_range(str(path), a, min(n, a + 3))
+            progress(0.06 + 0.5 * min(n, a + 3) / n, f"Reading page {min(n, a + 3)}/{n}")
+        return out
+    import concurrent.futures as cf
+    import multiprocessing as mp
+    size = max(4, -(-n // (workers * 3)))                 # small chunks keep the progress bar moving
+    chunks = [(a, min(n, a + size - 1)) for a in range(1, n + 1, size)]
+    results: dict[int, list[list[dict]]] = {}
+    try:
+        with cf.ProcessPoolExecutor(max_workers=workers, mp_context=mp.get_context("spawn")) as ex:
+            futs = {ex.submit(_read_page_range, str(path), a, b): a for a, b in chunks}
+            for f in cf.as_completed(futs):
+                results[futs[f]] = f.result()
+                done = sum(len(v) for v in results.values())
+                progress(0.06 + 0.5 * done / n, f"Reading pages ({done}/{n})")
+    except Exception as e:                                # no worker processes here: read in this one
+        log.warning("parallel page reading unavailable (%s); reading pages one by one", e)
+        return _read_page_range(str(path), 1, n)
+    return [pg for a, _ in chunks for pg in results[a]]
+
+
+def extract_pages(path: Path, image_dir: Path, progress: Progress) -> tuple[list[Line], list[dict], int]:
+    image_dir.mkdir(parents=True, exist_ok=True)
+    progress(0.04, "Looking for maps and illustrations")
+    inv = _inventory(path)
+    n = len(inv)
+    # Backgrounds: a full-page image whose pixel size repeats across many pages (parchment, borders)
+    big = Counter(im["px"] for pg in inv for im in pg["imgs"] if im["frac"] >= 0.5)
+    bg_px = {px for px, c in big.items() if c >= max(3, 0.3 * n)}
+
+    raw_pages = _read_all_pages(path, n, progress)
 
     # Running headers/footers: short edge lines that repeat (digits ignored) on many pages
     norm = lambda t: re.sub(r"\d+", "#", t.lower()).strip()  # noqa: E731

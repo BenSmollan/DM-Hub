@@ -398,3 +398,30 @@ def test_heavy_calls_ask_for_refusal_fallback():
     assert api is beta and extra == {"betas": [FALLBACK_BETA], "fallbacks": "default"}
     assert heavy(SimpleNamespace(messages=plain), "claude-opus-5-5") == (plain, {})          # test doubles
     assert heavy(SimpleNamespace(messages=plain, beta=SimpleNamespace(messages=beta)), "claude-haiku-5-5")[1] == {}
+
+
+def test_long_books_read_in_parallel_give_the_same_result(tmp_path, monkeypatch):
+    import io
+    import os
+
+    from reportlab.pdfgen import canvas
+
+    from app.adventure import ingest
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf)
+    for i in range(1, 31):
+        c.setFont("Times-Bold", 16)
+        c.drawString(60, 780, f"Room {i}. The Hall of Echo {i}")
+        c.setFont("Times-Roman", 10)
+        for k in range(12):
+            c.drawString(60, 740 - k * 14, f"Line {k} of page {i}: the corridor bends north towards area {i + 1}.")
+        c.showPage()
+    c.save()
+    pdf = tmp_path / "long.pdf"
+    pdf.write_bytes(buf.getvalue())
+    monkeypatch.setattr(os, "cpu_count", lambda: 4)
+    seen = []
+    parallel = ingest._read_all_pages(pdf, 30, lambda p, m: seen.append(m))
+    serial = ingest._read_page_range(str(pdf), 1, 30)
+    assert parallel == serial and len(parallel) == 30
+    assert any("Reading pages" in m for m in seen)
