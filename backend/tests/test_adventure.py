@@ -368,3 +368,19 @@ def test_current_scene_for_the_live_screen(client, adventure):
     sc = r["scene"]
     assert sc["title"] == "1. Flooded Nave" and sc["read_alouds"][0].startswith("Cold seawater")
     assert sc["monsters"][0]["name"] == "Sahuagin" and r["next"][0]["title"] == "2. Crypt"
+
+
+def test_offline_command_bar_moves_fights_and_reads_table_talk(client, adventure, monkeypatch):
+    from app.config import env
+    monkeypatch.setattr(env, "anthropic_api_key", "")
+    cmd = lambda t: client.post("/api/command", json={"text": t}).json()  # noqa: E731
+    r = cmd("we're at the flooded nave")
+    assert r["ok"] and client.get("/api/state").json()["adventure"]["scene_title"] == "1. Flooded Nave"
+    r = cmd("start the fight")
+    st = client.get("/api/state").json()
+    assert r["ok"] and st["combat"]["active"] and any(c["name"].startswith("Sahuagin") for c in st["combat"]["combatants"].values())
+    r = cmd("Thorin takes 7 damage")
+    assert r["ok"] and client.get("/api/state").json()["party"]["thorin"]["hp"] == 31 - 7, r
+    client.post("/api/tools/end_combat", json={})
+    assert cmd("go to the bell tower")["ok"] and client.get("/api/state").json()["adventure"]["scene_title"] == "3. Bell Tower"
+    assert not cmd("frobnicate the widgets")["ok"]

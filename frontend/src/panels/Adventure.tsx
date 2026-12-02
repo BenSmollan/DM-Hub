@@ -149,7 +149,7 @@ export default function AdventurePanel() {
                 {shown.map((n) => (
                   <button key={n.id} className={`tree-row k-${n.kind} ${sel === n.id ? 'active' : ''} ${adv?.scene === n.id ? 'here' : ''} ${adv?.visited?.includes(n.id) ? 'visited' : ''}`}
                           style={{ paddingLeft: 8 + (filter === 'all' ? depth(n) * 16 : 0) }} onClick={() => setSel(n.id)} title={n.title}>
-                    <span className="ico"><Ico kind={n.kind} /></span><span className="t">{n.title}</span>
+                    <span className="ico"><Ico kind={n.kind} /></span><span className="t">{n.kind === 'read_aloud' && n.body ? `“${n.body.slice(0, 60)}…”` : n.title}</span>
                     {n.data?.encounter && <span className="enc"><Swords size={13} /></span>}
                     <span className="pg">{n.page_start}</span>
                   </button>

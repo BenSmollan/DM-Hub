@@ -45,8 +45,11 @@ async def run_command(cp: "Copilot", text: str, *, actor: str = "command") -> di
     if quick is not None:
         return quick
     if not env.anthropic_api_key:
-        return {"ok": False, "message": "I only understand simple commands offline (undo, redo, rewind 5 min, "
-                                         "note: …, vocab: …, pause/resume listening). Add ANTHROPIC_API_KEY for full commands."}
+        table = await _as_table_talk(cp, text, actor)
+        if table is not None:
+            return table
+        return {"ok": False, "message": "I didn't catch that offline. Try: undo, “we're at the tavern”, “start the fight”, "
+                                         "“Thorin takes 7”, “note: …”. Add ANTHROPIC_API_KEY for anything else."}
     try:
         return await _llm(cp, text, actor)
     except Exception as e:
@@ -74,6 +77,17 @@ async def _offline(cp: "Copilot", text: str, actor: str) -> dict | None:
     if m := re.fullmatch(r"(note|secret|todo|hook)\s*:\s*(.+)", text.strip(), flags=re.I | re.S):
         g = await cp.execute("add_note", {"text": m.group(2).strip(), "kind": m.group(1).lower()}, actor=actor)
         return {"ok": True, "message": "Noted.", "groups": [g]}
+    if m := re.fullmatch(r"(?:(?:we'?re|we are|the party is|party is|they'?re|they are)\s+(?:now\s+)?(?:at|in|inside|entering)|"
+                         r"(?:go|move|head|travel|take (?:us|them|the party))\s+(?:the party\s+)?(?:to|into|in)|"
+                         r"(?:the party\s+|they\s+|we\s+)?(?:enters?|arrives? at|reach(?:es)?)|here:|scene:)\s+(.+)", t):
+        return await _go(cp, m.group(1), actor)
+    if re.fullmatch(r"(?:start|run|begin)\s+(?:the\s+)?(?:fight|encounter|combat|battle)(?:\s+here)?", t):
+        scene = cp.log.state.get("adventure", {}).get("scene")
+        node = cp.adventures.node(scene) if scene else None
+        if not node or not node["data"].get("monsters"):
+            return {"ok": False, "message": "No fight is written for this place. Say “roll initiative” or build one in Combat."}
+        g = await cp.execute("start_encounter", {"node_id": scene}, actor=actor)
+        return {"ok": bool(g), "message": f"Fight started: {node['title']}.", "groups": [g] if g else []}
     if m := re.fullmatch(r"(?:vocab|vocabulary|word|words)\s*:\s*(.+)", text.strip(), flags=re.I):
         terms = [x.strip() for x in m.group(1).split(",") if x.strip()]
         g = await cp.execute("add_vocab", {"terms": terms}, actor=actor)
@@ -169,3 +183,48 @@ async def _llm(cp: "Copilot", text: str, actor: str) -> dict:
 
 
 __all__ = ["run_command", "TOOLS"]
+
+
+async def _go(cp: "Copilot", spoken: str, actor: str) -> dict:
+    """Move the party to a place in the adventure, matched forgivingly ("the north farm")."""
+    from .listener.places import match_place
+    scenes = cp.adventures.scenes()
+    if not scenes:
+        place = re.sub(r"^(?:the|a|an)\s+", "", spoken.strip().strip("."), flags=re.I).title()
+        g = await cp.execute("move_party", {"location": place}, actor=actor)
+        return {"ok": True, "message": f"The party is at {place}.", "groups": [g] if g else []}
+    hit = match_place(spoken, scenes)
+    ref = str(hit[0]) if hit else spoken
+    try:
+        g = await cp.execute("set_scene", {"scene": ref}, actor=actor)
+    except ToolError as e:
+        return {"ok": False, "message": str(e)}
+    title = next((t for i, t in scenes if str(i) == ref), spoken)
+    return {"ok": True, "message": f"The party is at {title}." if g else f"Already at {title}.", "groups": [g] if g else []}
+
+
+async def _as_table_talk(cp: "Copilot", text: str, actor: str) -> dict | None:
+    """Offline: read the command the way the listener reads the DM at the table ("Thorin takes 7",
+    "the wolf is prone") and apply what it finds. Typed by the DM, so it counts as the DM's word."""
+    from .listener.heuristics import Extractor
+    st = cp.log.state
+    dm = next((pid for pid, p in st["people"].items() if p["role"] == "dm"), None)
+    ex = Extractor(st, st["campaign"]["rules_version"], scenes=cp.adventures.scenes())
+    cands, _ = ex.extract([{"id": -1, "text": text, "speaker_id": dm}], [])
+    cands = [c for c in cands if c.confidence >= 0.5 and not c.options]
+    if not cands:
+        return None
+    groups, said = [], []
+    for c in cands:
+        try:
+            g = await cp.execute(c.tool, c.params, actor=actor)
+        except ToolError as e:
+            said.append(str(e))
+            continue
+        if g:
+            groups.append(g)
+            grp = next((x for x in reversed(cp.log.groups()) if x["group_id"] == g), None)
+            said += grp["summaries"] if grp else []
+    if not groups and not said:
+        return None
+    return {"ok": bool(groups), "message": "; ".join(said) or "Nothing changed.", "groups": groups}

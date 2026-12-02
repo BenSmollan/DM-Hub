@@ -99,12 +99,18 @@ class Maps:
         return name
 
 
-def pins_from_areas(map_id: str, areas: list[dict], rooms: dict[str, int]) -> list[dict]:
-    """Claude's labelled areas → pins linked to keyed rooms ("1" ↔ "1. Flooded Nave")."""
+def pins_from_areas(map_id: str, areas: list[dict], rooms: dict[str, int],
+                    places: list[tuple[int, str]] | None = None) -> list[dict]:
+    """Claude's labelled areas → pins linked to keyed rooms ("1" ↔ "1. Flooded Nave"), or by name to the
+    adventure's places ("The Tavern" ↔ "The Tavern", "residential area" ↔ "The Residential Area")."""
+    from .listener.places import match_place
     pins = []
     for i, a in enumerate(areas):
         label = str(a.get("label", "")).strip()
         node = rooms.get(label.upper())
+        if node is None and places:
+            hit = match_place(f"{label} {a.get('name') or ''}", places)
+            node = hit[0] if hit and hit[2] >= 0.99 else None
         pins.append({"id": f"auto{i}", "x": float(a["x"]), "y": float(a["y"]),
                      "label": (f"{label} {a['name']}".strip() if a.get("name") else label) or "?",
                      "kind": "room", "node_id": node, "revealed": False, "auto": True})

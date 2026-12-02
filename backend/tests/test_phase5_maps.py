@@ -73,3 +73,12 @@ def test_upload_custom_map(client):
     m = next(x for x in client.get("/api/maps").json() if x["id"] == r["id"])
     assert m["title"] == "Saltmere Town" and client.get(f"/api/maps/{r['id']}/image").status_code == 200
     assert client.post("/api/maps", content=b"not an image").status_code == 400
+
+
+def test_named_map_labels_link_to_places():
+    from app.maps import pins_from_areas
+    places = [(10, "The Tavern"), (11, "The Residential Area"), (12, "The Northern Farm"), (13, "Inside of the Chapel")]
+    pins = pins_from_areas("m", [{"label": "The Tavern", "name": "", "x": 50, "y": 40},
+                                 {"label": "The Residential Area", "name": "", "x": 20, "y": 60},
+                                 {"label": "The Northern Barn", "name": "", "x": 80, "y": 10}], {}, places)
+    assert [p["node_id"] for p in pins] == [10, 11, None]        # a barn isn't the farm: no guess

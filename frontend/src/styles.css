@@ -508,6 +508,7 @@ table.privacy td.ok { color: var(--ok); }
 .tree-row.k-secret .ico { color: #d9a2f5; }
 .tree-row.k-treasure .ico, .tree-row.k-item .ico { color: #f2cf6a; }
 .tree-row.k-read_aloud .ico { color: var(--parch); }
+.tree-row.k-read_aloud .t { font-family: var(--font-read); font-style: italic; color: #d9c9a4; font-size: .95rem; }
 .tree-row.k-map .ico { color: var(--ok); }
 .tree-row.k-statblock .ico { color: #f2b98a; }
 .tree-row:hover { background: #ffffff08; }

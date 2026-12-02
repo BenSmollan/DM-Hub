@@ -113,9 +113,10 @@ class Adventures:
             from ..maps import pins_from_areas, room_keys
             saved = self.nodes(aid)
             keys = room_keys(saved)
+            places = [(n["id"], n["title"]) for n in saved if n["kind"] in ("room", "section")]
             pin_events = [NewEvent("map_pin_upsert", {"map_id": f"a{aid}-n{n['id']}", "pin": pin}, "")
                           for n in saved if n["kind"] == "map" and n["data"].get("areas")
-                          for pin in pins_from_areas(f"a{aid}-n{n['id']}", n["data"]["areas"], keys)]
+                          for pin in pins_from_areas(f"a{aid}-n{n['id']}", n["data"]["areas"], keys, places)]
             title = next((n.title for n in nodes if n.kind == "chapter" and n.page_start == 1), None)
             self._update(aid, status="ready", progress=1.0, pages=pages, used_llm=used_llm,
                          message=f"{sum(n.kind in NAV_KINDS for n in nodes)} places, "
