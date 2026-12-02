@@ -12,8 +12,7 @@ if ! GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=8
   echo "update skipped: couldn't reach GitHub (offline?)"
   exit 0
 fi
-before=$(git rev-parse HEAD)
-[ "$before" = "$(git rev-parse origin/main)" ] && exit 0
+git merge-base --is-ancestor origin/main HEAD 2>/dev/null && exit 0   # nothing new on GitHub
 
 merge() { git merge --ff-only -q origin/main >/dev/null 2>&1; }
 if ! merge; then
