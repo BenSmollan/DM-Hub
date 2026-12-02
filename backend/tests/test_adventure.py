@@ -214,3 +214,83 @@ def test_reprocess(client, adventure):
             break
         time.sleep(0.1)
     assert a["status"] == "ready" and len(client.get(f"/api/adventures/{adventure}").json()["nodes"]) == before
+
+
+def test_designed_pdf_maps_are_cut_out_one_by_one(tmp_path):
+    """Canva-style export: unique full-page photos, nested groups with clip masks, cut-out portraits and
+    text panels as images. Only the two maps should come out, each cropped to what's visible."""
+    from make_canva_like_pdf import build as build_canva
+
+    from app.adventure.ingest import extract_pages
+    pdf = tmp_path / "c.pdf"
+    pdf.write_bytes(build_canva())
+    lines, maps, pages = extract_pages(pdf, tmp_path / "img", lambda *_: None)
+    assert pages == 2 and [m["page"] for m in maps] == [1, 2]
+    for m, want in zip(maps, [(290, 147, 540, 322), (330, 552, 530, 782)]):
+        assert all(abs(a - b) < 3 for a, b in zip(m["bbox"], want)), m["bbox"]
+        assert (tmp_path / "img" / m["file"]).exists()
+    from PIL import Image
+    im = Image.open(tmp_path / "img" / maps[0]["file"])
+    assert im.width >= 600                                  # rendered sharp enough to read labels
+
+
+def test_designed_pdf_outline(tmp_path, db_url):
+    from make_canva_like_pdf import build as build_canva
+
+    from app import srd
+    from app.adventure.ingest import build_outline, extract_pages
+    srd.ensure_indexed()
+    pdf = tmp_path / "c.pdf"
+    pdf.write_bytes(build_canva())
+    lines, maps, _ = extract_pages(pdf, tmp_path / "img", lambda *_: None)
+    nodes = build_outline(lines, maps, "2014", lambda *_: None)
+    titles = [(n.kind, n.title) for n in nodes]
+    for want in ["The Haunting of Gorse End", "Meeting the Reeve", "The Sunken Well", "Down the Well"]:
+        assert any(t == want for _, t in titles), titles
+    assert not any(t.startswith(("Reeve Aldous:", "GM Note", "Minimum")) for _, t in titles)
+    ra = [n for n in nodes if n.kind == "read_aloud"]
+    assert len(ra) == 1 and ra[0].body.startswith("The well is older") and "GM Note" not in ra[0].body
+    well = next(n for n in nodes if n.title == "Down the Well")
+    assert well.data["monsters"][0]["count"] == 3 and well.data["monsters"][0]["ref"] == "giant-rat"
+    names = {n.title for n in nodes if n.kind == "map"}
+    assert names == {"The Haunting of Gorse End map", "Down the Well map"}, names
+
+
+def test_heading_plan_ignores_dialogue_and_wrapped_sentences():
+    from app.adventure.ingest import Line, _plan_headings
+    body = "x" * 200
+    lines = [Line(1, 10, 50, "Part 1", 21, True, False), Line(1, 40, 50, body, 6.3, False, False),
+             Line(1, 60, 50, "Did Marshall tell you about our situation? What do you know?", 7.7, False, True),
+             Line(1, 70, 50, "Martha: Hello!? What business do you have here", 7.7, False, False),
+             Line(1, 80, 50, "The rock smells like fresh grass, it was used", 6.6, True, False),
+             Line(1, 90, 50, "for the larger path.", 6.6, True, False),
+             Line(1, 100, 50, "Jorek's Crow Trap", 9.4, True, False), Line(1, 120, 50, body, 6.3, False, False),
+             Line(2, 10, 50, "Part 2", 21, True, False), Line(2, 40, 50, body, 5.0, False, False)]
+    hl, titles = _plan_headings(lines)
+    assert [ln.text for ln, h in zip(lines, hl) if h] == ["Part 1", "Jorek's Crow Trap", "Part 2"], hl
+    assert hl[0] == hl[8] == 1 and hl[6] == 2 and not titles
+
+
+def test_npc_profiles_and_no_sentence_opener_npcs():
+    from app.adventure.ingest import Node, _npc_profiles, _paragraph_children
+    nodes = [Node("section", "Elder Wenna", "Species (Race) / Profession: Elf, Female, Village Elder\n\nPersonality: Calm and "
+                  "measured.\n\nQuirks and Traits: Lights incense when worried.")]
+    _npc_profiles(nodes)
+    assert nodes[0].kind == "npc" and nodes[0].data["description"].startswith("Elf, Female")
+    assert "incense" in nodes[0].data["voice"]
+    _paragraph_children(nodes, 0, "Inside, the altar is simple. Behind it is the Chamber, a shield against spirits. "
+                        "Corin Vale, a nervous young farmer, waits by the door.", 1)
+    assert [n.title for n in nodes if n.kind == "npc"] == ["Elder Wenna", "Corin Vale"]
+
+
+def test_claude_read_aloud_corrections():
+    from app.adventure.ingest import Node
+    from app.adventure.llm import apply_read_aloud
+    nodes = [Node("section", "Raltar", "GM Note: the camp is tense.\n\nAs the night reaches its darkest, you see a campsite "
+                  "glowing ahead.", 11, 11),
+             Node("read_aloud", "Read aloud", "Option 1: attempt to reason with Jorek. Persuasion check.", 11, 11, 0)]
+    changed = apply_read_aloud(nodes, [{"page": 11, "starts_with": "As the night reaches its darkest, you see a campsite"}])
+    assert changed == 2
+    assert nodes[1].kind == "text" and "Option 1" in nodes[0].body
+    ra = [n for n in nodes if n.kind == "read_aloud"]
+    assert len(ra) == 1 and ra[0].body.startswith("As the night") and "campsite" not in nodes[0].body

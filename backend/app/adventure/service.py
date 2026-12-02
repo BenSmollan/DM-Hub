@@ -103,9 +103,12 @@ class Adventures:
             nodes = await asyncio.to_thread(build_outline, lines, maps, version, progress,
                                             found["headings"] if found and found["headings"] else None)
             if found:
+                from .ingest import _prune_empty
                 llm.apply_kinds(nodes, found["kinds"])
                 for r in found["extras"]:
                     llm.merge(nodes, r)
+                llm.apply_read_aloud(nodes, found.get("read_aloud", []))
+                nodes = _prune_empty(nodes)
             self._save(aid, nodes)
             from ..maps import pins_from_areas, room_keys
             saved = self.nodes(aid)

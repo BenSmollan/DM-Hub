@@ -40,6 +40,7 @@ STRUCTURE_SCHEMA = _obj({
     "secrets": {"type": "array", "items": _obj({"text": S, "page": I, "location": S})},
     "items": {"type": "array", "items": _obj({"name": S, "page": I, "location": S, "description": S})},
     "hooks": {"type": "array", "items": _obj({"title": S, "page": I, "text": S})},
+    "read_aloud": {"type": "array", "items": _obj({"page": I, "starts_with": S})},
 })
 
 STRUCTURE_SYSTEM = """You turn pages of a tabletop RPG adventure into a Dungeon Master's prep outline.
@@ -55,6 +56,8 @@ Leave out running headers, page numbers, table headers, stat block lines and cap
 npcs: named characters (not generic monsters). wants/secret/voice only if the text says so, else "".
 encounters: places where a fight is likely, with the monsters and counts named, and any tactics given.
 secrets, items (notable treasure and magic items), hooks (reasons for the party to get involved).
+read_aloud: every passage written to be read out to the players (boxed or not): give the page and the first 8–12
+words exactly as printed. GM notes, options for the DM, sidebars and rules text are not read-aloud, even in a box.
 Use the location headings' text for "location". Extract only what the text states; never invent."""
 
 MAP_SCHEMA = _obj({
@@ -134,7 +137,8 @@ async def structure(cp: "Copilot", lines: list[Line], pages: int, progress, clie
             k = heading_key(h["page"], h["text"])
             headings[k] = max(1, min(4, int(h.get("level", 2))))
             kinds[k] = h.get("kind", "section")
-    return {"headings": headings, "kinds": kinds, "extras": results}
+    read_aloud = [r_ for r in results for r_ in r.get("read_aloud", [])]
+    return {"headings": headings, "kinds": kinds, "extras": results, "read_aloud": read_aloud}
 
 
 def apply_kinds(nodes: list[Node], kinds: dict) -> None:
@@ -185,6 +189,45 @@ async def look_at_maps(cp: "Copilot", maps: list[dict], image_dir: Path, progres
 
     progress(0.82, f"Claude is checking {len(maps)} map(s)")
     await asyncio.gather(*(one(m) for m in maps))
+
+
+def _words(t: str, n: int = 6) -> str:
+    return " ".join(_norm(t).split()[:n])
+
+
+def apply_read_aloud(nodes: list[Node], passages: list[dict]) -> int:
+    """Claude's list of read-aloud passages corrects the layout guess: boxes that are really GM notes or
+    options go back into the text, and narration printed without a box becomes read-aloud. Returns changes."""
+    if not passages:
+        return 0
+    starts = {(p.get("page", 0), _words(p.get("starts_with", ""))) for p in passages if len(_norm(p.get("starts_with", ""))) > 8}
+    keys = {k for _, k in starts}
+    changed = 0
+    for n in nodes:
+        if n.kind == "read_aloud" and not any(k and k in _norm(n.body)[:400] for k in keys):
+            if n.parent is not None:
+                par = nodes[n.parent]
+                par.body = (par.body + "\n\n" + n.body).strip()
+            n.kind = "text"                            # dropped by the caller's prune
+            changed += 1
+    have = {_words(n.body) for n in nodes if n.kind == "read_aloud"}
+    for page, key in starts:
+        if not key or any(key in h or h in key for h in have if h):
+            continue
+        for i, n in enumerate(nodes):
+            if n.kind not in ("section", "room", "chapter") or not n.body or not n.page_start <= page <= max(n.page_end, n.page_start):
+                continue
+            paras = n.body.split("\n\n")
+            hit = next((j for j, para in enumerate(paras) if _norm(para).startswith(key)), None)
+            if hit is None:
+                continue
+            text = paras.pop(hit)
+            n.body = "\n\n".join(paras)
+            nodes.append(Node("read_aloud", "Read aloud", text, page, page, i, {"source": "llm"}))
+            have.add(key)
+            changed += 1
+            break
+    return changed
 
 
 # ---------------------------------------------------------------------------
