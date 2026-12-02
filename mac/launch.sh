@@ -40,14 +40,8 @@ if running; then open_window; exit 0; fi
 echo "=== $(date) starting" >> "$LOG"
 
 # --- update from GitHub (fast-forward only; never touches your data or .env) -------------------
-if [ -d .git ] && [ "${DMC_NO_UPDATE:-0}" != "1" ]; then
-  before=$(git rev-parse HEAD 2>/dev/null)
-  if GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=8 fetch -q origin main >> "$LOG" 2>&1 \
-     && git merge --ff-only -q origin/main >> "$LOG" 2>&1; then
-    [ "$before" != "$(git rev-parse HEAD)" ] && notify "Updated to the latest version"
-  else
-    echo "update skipped (offline or local changes)" >> "$LOG"
-  fi
+if bash mac/update.sh >> "$LOG" 2>&1 && tail -n 3 "$LOG" | grep -q "^UPDATED$"; then
+  notify "Updated to the latest version"
 fi
 
 # --- install / rebuild what changed (quick when nothing did) ---------------------------------

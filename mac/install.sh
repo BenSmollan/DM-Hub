@@ -7,6 +7,7 @@ NAME="DM Copilot"
 
 echo "Installing DM Copilot from $ROOT"
 echo
+bash mac/update.sh | sed 's/^STATUS: /▸ /'
 bash scripts/setup.sh
 
 echo

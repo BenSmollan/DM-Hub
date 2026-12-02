@@ -48,7 +48,8 @@ fi
 H=$(hash_of frontend/package.json frontend/package-lock.json)
 if [ "$(cat "$STAMP/node" 2>/dev/null)" != "$H" ] || [ ! -d frontend/node_modules ]; then
   say "Installing UI packages"
-  (cd frontend && npm install --silent --no-audit --no-fund)
+  # "ci" installs exactly what the lock file says and never rewrites it (so updates can't be blocked by it)
+  (cd frontend && { [ -f package-lock.json ] && npm ci --silent --no-audit --no-fund || npm install --silent --no-audit --no-fund; })
   echo "$H" > "$STAMP/node"
 fi
 H=$(find frontend/src frontend/index.html frontend/vite.config.ts -type f -print0 | sort -z | xargs -0 cat | sha)

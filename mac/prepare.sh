@@ -5,19 +5,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
-if [ -d .git ] && [ "${DMC_NO_UPDATE:-0}" != "1" ]; then
-  echo "STATUS: Checking for updates…"
-  before=$(git rev-parse HEAD 2>/dev/null)
-  if GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=8 fetch -q origin main 2>&1 \
-     && git merge --ff-only -q origin/main 2>&1; then
-    if [ "$before" != "$(git rev-parse HEAD)" ]; then
-      echo "STATUS: Updated to the latest version"
-      echo "UPDATED"
-    fi
-  else
-    echo "update skipped (offline or local changes)"
-  fi
-fi
+bash mac/update.sh
 
 if [ ! -x backend/.venv/bin/python ] || [ ! -f frontend/dist/index.html ]; then
   echo "STATUS: First start: setting up (this takes a few minutes, once)…"
