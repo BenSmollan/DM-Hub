@@ -44,6 +44,10 @@ class Copilot:
         self.voice = VoiceID()
         self.line_emb: OrderedDict[int, np.ndarray] = OrderedDict()   # recent line embeddings (for learning)
         self.epoch_votes: dict[str, str] = {}
+        from .audio.voiceid import VoiceClusters
+        self.voice_clusters = VoiceClusters(threshold=0.6)
+        import time as _t
+        self.voice_run = 1_000_000 + int(_t.time()) % 1_000_000_000   # names taught to our voice groups belong to this run
         self._settings: dict = {}
         self._status_pending = False
         self.session_cost = 0.0
@@ -317,20 +321,30 @@ class Copilot:
             return
         if not r.text.strip():
             return
-        pid, src, conf, emb = await self._resolve_speaker(ch, epoch, r.speaker, t0, t1)
         import time
         command = ch.info.kind == "room" and self.in_ptt(time.time(), max(0.0, t1 - t0))
-        await self.ingest_line(text=r.text.strip(), channel=ch.info.id, epoch=epoch, diar_label=r.speaker,
-                               person_id=pid, speaker_source="command" if command else src, speaker_conf=conf,
-                               t_start=t0, t_end=t1, confidence=r.confidence, provider=effective_provider(self.settings()),
-                               embedding=emb, listen=not command)
+        parts = [{"t0": t0, "t1": t1, "text": r.text.strip()}]
+        if (r.words and r.speaker is None and ch.info.kind == "room" and not command and self.voice.available
+                and self.voice.profiles and t1 - t0 >= 3.0):
+            from .audio.voiceid import split_by_speaker
+            pcm = ch.slice(int(t0 * SAMPLE_RATE), int(t1 * SAMPLE_RATE))
+            try:   # one stretch of speech, several people: one line each
+                parts = await asyncio.to_thread(split_by_speaker, self.voice, pcm, t0, r.words,
+                                                self.settings()["voice_match_threshold"])
+            except Exception:
+                log.exception("speaker split failed")
+        for part in parts:
+            pid, src, conf, emb, label, line_epoch = await self._resolve_speaker(ch, epoch, r.speaker, part["t0"], part["t1"])
+            await self.ingest_line(text=part["text"], channel=ch.info.id, epoch=line_epoch, diar_label=label,
+                                   person_id=pid, speaker_source="command" if command else src, speaker_conf=conf,
+                                   t_start=part["t0"], t_end=part["t1"], confidence=r.confidence,
+                                   provider=effective_provider(self.settings()), embedding=emb, listen=not command)
         self.hub.send("interim", {"channel": ch.info.id, "text": "", "diar_label": r.speaker})
 
     async def _resolve_speaker(self, ch: AudioChannel, epoch: int, label: int | None, t0: float, t1: float):
         """Phone channel = ground truth; then DM-taught voice labels; then enrolled voiceprints."""
         if ch.info.kind == "phone" and ch.info.person_id:
-            return ch.info.person_id, "channel", 1.0, None
-        key = f"{ch.info.id}|{epoch}|{label}"
+            return ch.info.person_id, "channel", 1.0, None, label, epoch
         emb = None
         if self.voice.available:
             pcm = ch.slice(int(t0 * SAMPLE_RATE), int(t1 * SAMPLE_RATE))
@@ -338,17 +352,31 @@ class Copilot:
                 emb = await asyncio.to_thread(self.voice.embed, pcm)
             except Exception:
                 log.exception("voice embedding failed")
+        if label is None and emb is not None:
+            # no diarization from the speech engine: group voices ourselves, so relabelling one line of a
+            # voice teaches all of them (labels start at 100 to stay clear of an engine's own labels)
+            label = 100 + self.voice_clusters.label(ch.info.id, emb)
+        if label is not None and label >= 100:
+            epoch = self.voice_run  # our voice groups last while the app runs, not one speech-engine connection
+        key = f"{ch.info.id}|{epoch}|{label}"
         if label is not None and key in self.log.state["diar_map"]:
-            return self.log.state["diar_map"][key], "learned", 0.95, emb
+            return self.log.state["diar_map"][key], "learned", 0.95, emb, label, epoch
         if emb is not None:
-            pid, score = self.voice.match(emb, self.settings()["voice_match_threshold"])
+            thr = self.settings()["voice_match_threshold"]
+            pid, score = self.voice.match(emb, thr)
+            if pid and label is not None and label >= 100:
+                # a look-alike voice: one line may clear the bar, but the whole group of lines in this voice
+                # (a steadier average) must resemble the person too
+                c, n = self.voice_clusters.centroid(ch.info.id, label - 100)
+                if c is not None and n >= 3 and float(c @ self.voice.profiles[pid]) < thr + 0.03:
+                    pid = None
             if pid:
-                if label is not None:
+                if label is not None and label < 100:      # the engine's own diarization: trust its grouping
                     self.epoch_votes[key] = pid
-                return pid, "voiceprint", round(score, 3), emb
-        if label is not None and key in self.epoch_votes:
-            return self.epoch_votes[key], "voiceprint", 0.6, emb
-        return None, "", None, emb
+                return pid, "voiceprint", round(score, 3), emb, label, epoch
+        if label is not None and label < 100 and key in self.epoch_votes:
+            return self.epoch_votes[key], "voiceprint", 0.6, emb, label, epoch
+        return None, "", None, emb, label, epoch
 
     # ------------------------------------------------------------------ pacing nudges (optional, off by default)
     async def _nudge_loop(self) -> None:

@@ -165,6 +165,19 @@ class VoiceID:
         emb = self._sess().run(None, {"feats": feats[None, :, :]})[0][0].astype(np.float32)
         return emb / (np.linalg.norm(emb) + 1e-9)
 
+    def embed_window(self, pcm16: np.ndarray) -> np.ndarray | None:
+        """Blocking. Voice print of a short window (≥1 s of speech after trimming), for finding speaker changes."""
+        if not self.available:
+            return None
+        speech = self._trim_silence(pcm16)
+        if len(speech) < SR * 0.9:
+            return None
+        feats = fbank(speech)
+        if len(feats) < 60:
+            return None
+        emb = self._sess().run(None, {"feats": feats[None, :, :]})[0][0].astype(np.float32)
+        return emb / (np.linalg.norm(emb) + 1e-9)
+
     def set_samples(self, samples: dict[str, list[np.ndarray]]) -> None:
         profiles = {}
         for pid, embs in samples.items():
@@ -184,3 +197,96 @@ class VoiceID:
         if best >= threshold and margin >= 0.08:
             return pid, best
         return None, best
+
+
+# ---------------------------------------------------------------------------
+# Who spoke when, inside one stretch of speech
+# ---------------------------------------------------------------------------
+WIN_S, HOP_S = 1.5, 0.75
+
+
+def split_by_speaker(vid: "VoiceID", pcm16: np.ndarray, t0: float, words: list[tuple[str, float, float]],
+                     threshold: float) -> list[dict]:
+    """Blocking. Cut a transcript line where the voice changes between enrolled people.
+
+    The line's audio is scored in 1.5 s windows against every voice profile; each word takes the label of the
+    window around it; runs of the same label become separate lines, at word boundaries. Short or uncertain
+    bits stay with their neighbours. Returns [{"t0", "t1", "text"}] (one item = nothing to split)."""
+    whole = [{"t0": words[0][1] if words else t0, "t1": words[-1][2] if words else t0, "text": " ".join(w for w, _, _ in words)}]
+    if not vid.profiles or len(words) < 4 or len(pcm16) < SR * 3:
+        return whole
+    win, hop = int(WIN_S * SR), int(HOP_S * SR)
+    names = list(vid.profiles)
+    cents = np.stack([vid.profiles[n] for n in names])
+    labels: list[tuple[float, int | None]] = []            # (window centre in line seconds, profile index)
+    for a in range(0, max(1, len(pcm16) - win + 1), hop):
+        e = vid.embed_window(pcm16[a:a + win])
+        if e is None:
+            continue
+        sc = cents @ e
+        order = np.argsort(sc)[::-1]
+        best = int(order[0])
+        ok = sc[best] >= threshold - 0.1 and (len(order) < 2 or sc[best] - sc[order[1]] >= 0.06)
+        # -1: clearly nobody enrolled (a guest, or a player who hasn't enrolled yet)
+        labels.append(((a + win / 2) / SR, best if ok else -1 if sc[best] < threshold - 0.2 else None))
+    if len({lb for _, lb in labels if lb is not None}) < 2:
+        return whole
+    # smooth: a lone window that disagrees with both neighbours is noise
+    sm = [lb for _, lb in labels]
+    for i in range(1, len(sm) - 1):
+        if sm[i - 1] == sm[i + 1] and sm[i] != sm[i - 1]:
+            sm[i] = sm[i - 1]
+
+    def label_at(t_line: float) -> int | None:
+        i = min(range(len(labels)), key=lambda k: abs(labels[k][0] - t_line))
+        return sm[i]
+    runs: list[dict] = []
+    for w, a, b in words:
+        lb = label_at((a + b) / 2 - t0)
+        if runs and (lb is None or runs[-1]["lb"] in (None, lb)):
+            if runs[-1]["lb"] is None:
+                runs[-1]["lb"] = lb
+            runs[-1]["words"].append((w, a, b))
+        else:
+            runs.append({"lb": lb, "words": [(w, a, b)]})
+    # merge runs too short to trust into the neighbour before (or after)
+    merged: list[dict] = []
+    for r in runs:
+        dur = r["words"][-1][2] - r["words"][0][1]
+        if merged and (dur < 1.0 or len(r["words"]) < 3):
+            merged[-1]["words"] += r["words"]
+        else:
+            merged.append(r)
+    if len(merged) > 1 and (merged[0]["words"][-1][2] - merged[0]["words"][0][1] < 1.0 or len(merged[0]["words"]) < 3):
+        merged[1]["words"] = merged[0]["words"] + merged[1]["words"]
+        merged.pop(0)
+    out = [{"t0": r["words"][0][1], "t1": r["words"][-1][2], "text": " ".join(w for w, _, _ in r["words"])} for r in merged]
+    return out if len(out) > 1 else whole
+
+
+class VoiceClusters:
+    """Groups the voices it hears per channel ("voice 1, voice 2…"), whether or not they're enrolled, so that
+    relabelling one line teaches every line in that voice (the local speech engine has no diarization)."""
+
+    def __init__(self, threshold: float = 0.5):
+        self.threshold = threshold
+        self.cents: dict[str, list[list]] = {}             # channel key -> [[centroid, count]]
+
+    def label(self, key: str, emb: np.ndarray) -> int:
+        cs = self.cents.setdefault(key, [])
+        if cs:
+            sims = [float(emb @ (c / (np.linalg.norm(c) + 1e-9))) for c, _ in cs]
+            i = int(np.argmax(sims))
+            if sims[i] >= self.threshold:
+                c, n = cs[i]
+                cs[i] = [c + emb, n + 1]
+                return i
+        cs.append([emb.copy(), 1])
+        return len(cs) - 1
+
+    def centroid(self, key: str, idx: int) -> tuple[np.ndarray | None, int]:
+        cs = self.cents.get(key, [])
+        if not 0 <= idx < len(cs):
+            return None, 0
+        c, n = cs[idx]
+        return c / (np.linalg.norm(c) + 1e-9), n

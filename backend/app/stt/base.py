@@ -26,6 +26,7 @@ class STTResult:
     end: float = 0.0
     speaker: int | None = None       # diarization label (per epoch), if supported
     confidence: float | None = None
+    words: list | None = None        # [(text, start, end)] in stream seconds, if the engine gives them
 
 
 class STTUnavailable(RuntimeError):

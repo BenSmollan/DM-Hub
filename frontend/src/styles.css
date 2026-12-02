@@ -767,3 +767,4 @@ table.privacy td.ok { color: var(--ok); }
 .ps-turn .rolling { font: italic 400 .95rem var(--font-read); color: var(--muted); }
 .end-session { display: flex; align-items: center; gap: 14px; justify-content: space-between; margin: 14px 0 6px; padding: 12px 16px;
   border: 1px dashed #6b2c1d; border-radius: var(--radius); background: #1f1410; }
+.voice-tag { font-style: italic; color: #c9b8e8; font-weight: 600; }

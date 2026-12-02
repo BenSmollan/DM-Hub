@@ -71,19 +71,39 @@ class WhisperSTT(STTBackend):
 
             def run():
                 model = _load_model(self.model_size, self.device)
-                segs, _ = model.transcribe(pcm, language=self.language, initial_prompt=prompt,
-                                           beam_size=1, vad_filter=False, condition_on_previous_text=False)
-                return [(s.text.strip(), s.start, s.end, s.avg_logprob) for s in segs]
+                # Whisper's speech detector skips the gaps (where it would otherwise invent "Okay. Bye.") and
+                # gives it clean pauses to cut sentences at, which is where speakers usually change
+                segs, _ = model.transcribe(pcm, language=self.language, initial_prompt=prompt, word_timestamps=True,
+                                           beam_size=1, vad_filter=True,
+                                           vad_parameters={"min_silence_duration_ms": 300, "speech_pad_ms": 150},
+                                           condition_on_previous_text=False)
+                return [(s.text.strip(), s.start, s.end, s.avg_logprob,
+                         [(w.word.strip(), w.start, w.end) for w in (s.words or []) if w.word.strip()])
+                        for s in segs if not (s.no_speech_prob > 0.6 and s.avg_logprob < -0.8)]
 
             try:
                 segs = await asyncio.to_thread(run)
             except Exception as e:
                 log.error("whisper failed: %s", e)
                 return
-            text = " ".join(s[0] for s in segs if s[0]).strip()
-            if text:
-                conf = float(np.exp(np.mean([s[3] for s in segs]))) if segs else None
-                self._emit(STTResult(text, True, start, start + len(pcm) / SAMPLE_RATE, None, conf))
+            # one line per sentence-ish segment (people at a table talk straight after each other, so one
+            # stretch of speech often holds several speakers); very short bits join the next segment
+            groups: list[list] = []
+            for sg in segs:
+                if not sg[0]:
+                    continue
+                if groups and groups[-1][-1][2] - groups[-1][0][1] < 1.0:
+                    groups[-1].append(sg)
+                else:
+                    groups.append([sg])
+            for g in groups:
+                text = " ".join(x[0] for x in g).strip()
+                if not text:
+                    continue
+                conf = float(np.exp(np.mean([x[3] for x in g])))
+                words = [(w, start + a, start + b) for x in g for (w, a, b) in x[4]]
+                self._emit(STTResult(text, True, start + g[0][1], start + min(g[-1][2], len(pcm) / SAMPLE_RATE),
+                                     None, conf, words or None))
 
     async def close(self) -> None:
         self._flush()

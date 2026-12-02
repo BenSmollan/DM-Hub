@@ -230,6 +230,8 @@ class AudioChannel:
         try:
             async for r in backend.results():
                 t0, t1 = tmap.to_channel(r.start), tmap.to_channel(r.end)
+                if r.words:
+                    r.words = [(w, tmap.to_channel(a), tmap.to_channel(b)) for w, a, b in r.words]
                 try:
                     await self.mgr.on_result(self, epoch, r, t0, t1)
                 except Exception:
@@ -262,13 +264,16 @@ class AudioChannel:
         backend, self.stt = self.stt, None
         self._bill()
         if backend:
+            # a local engine may still be transcribing what was just said: let it finish (cancelling here
+            # silently lost the last lines after a burst of talk or when the mic disconnected)
+            wait = 180 if getattr(backend, "name", "") == "whisper" else 6
             try:
-                await asyncio.wait_for(backend.close(), 6)
+                await asyncio.wait_for(backend.close(), wait)
             except Exception:
                 pass
             if self._reader:
                 try:
-                    await asyncio.wait_for(self._reader, 3)
+                    await asyncio.wait_for(self._reader, 5)
                 except Exception:
                     pass
         self._set_status(status)
@@ -292,10 +297,12 @@ class AudioChannel:
             self.level = 0.0
 
     async def shutdown(self) -> None:
+        """The mic disconnected: send what's queued, then let the engine finish before closing it."""
         if self.in_speech:
             self.queue.append(("eos",))
             self.in_speech = False
-            await self._drain()
+        await self._drain()
+        await self.close_stt()
         await self.close_stt()
         self._runner.cancel()
         if self._file:

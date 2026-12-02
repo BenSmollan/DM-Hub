@@ -80,7 +80,8 @@ export function TranscriptLine({ line, actions }: { line: Line; actions?: Action
       <span className="who">
         <button className="speaker-btn" onClick={() => setPicking((p) => !p)}
                 title={`${src}${line.speaker_conf ? ` (${Math.round(line.speaker_conf * 100)}%)` : ''}${line.diar_label !== null ? ` · voice ${line.diar_label}` : ''} — click to change`}>
-          <Speaker id={line.speaker_id} compact />
+          {line.speaker_id || line.diar_label === null ? <Speaker id={line.speaker_id} compact />
+            : <span className="speaker voice-tag">Voice {voiceNumber(line.diar_label)}</span>}
         </button>
         {picking && game && (
           <div className="picker" onMouseLeave={() => setPicking(false)}>
@@ -88,7 +89,8 @@ export function TranscriptLine({ line, actions }: { line: Line; actions?: Action
               <div key={p.id} className="pick-row">
                 <button onClick={() => relabel(p.id, 'line')} style={{ color: p.color }}>{p.name}{p.character_name ? ` · ${p.character_name}` : ''}</button>
                 {line.diar_label !== null && (
-                  <button className="small muted" onClick={() => relabel(p.id, 'voice')} title="Relabel every line from this voice and remember it">all from this voice</button>
+                  <button className="small muted" onClick={() => relabel(p.id, 'voice')}
+                          title="Relabel every line in this voice, and remember it for the rest of the session">all of Voice {voiceNumber(line.diar_label)}</button>
                 )}
               </div>
             ))}
@@ -173,4 +175,9 @@ export function ManualLineInput() {
       <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Type a line (works with the mic off)…" />
     </form>
   );
+}
+
+/** Voice groups: the speech engine's own labels start at 0, the app's own (local engine) at 100. */
+export function voiceNumber(label: number): number {
+  return label >= 100 ? label - 99 : label + 1;
 }

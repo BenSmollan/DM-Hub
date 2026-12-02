@@ -72,3 +72,93 @@ def test_failed_load_is_retried(tmp_path, monkeypatch):
     monkeypatch.setattr(vid, "_sess", lambda: tried.append(1))
     vid.retry_if_failed(0)
     assert tried and vid.available
+
+
+def _unit(v):
+    import numpy as np
+    v = np.asarray(v, dtype=np.float32)
+    return v / np.linalg.norm(v)
+
+
+def test_a_line_with_two_speakers_is_split_at_the_word_where_the_voice_changes(tmp_path):
+    """Whisper hands over a whole stretch of speech; people at a table talk straight after each other."""
+    import numpy as np
+    from app.audio import voiceid as v
+    vid = v.VoiceID(tmp_path)
+    vid.available = True
+    A, B = _unit([1, 0, 0] + [0] * 253), _unit([0, 1, 0] + [0] * 253)
+    vid.profiles = {"dm": A, "marcus": B}
+    # 8 s of "audio": the first 4 s are the DM, the rest Marcus (embed_window looks at where the window sits)
+    pcm = np.ones(8 * v.SR, dtype=np.int16)
+    calls = iter(range(100))
+
+    def fake_window(chunk):
+        i = next(calls)
+        centre = (i * v.HOP_S) + v.WIN_S / 2
+        return A if centre < 4 else B
+    vid.embed_window = fake_window
+    words = [(w, 10 + i * 0.5, 10 + i * 0.5 + 0.4) for i, w in enumerate(
+        "we head into the old mill now and I check the door for traps".split())]
+    parts = v.split_by_speaker(vid, pcm, 10.0, words, 0.45)
+    assert len(parts) == 2
+    assert parts[0]["text"].startswith("we head into") and parts[1]["text"].endswith("for traps")
+    assert parts[0]["t1"] <= 14.2 and parts[1]["t0"] >= 13.8
+
+
+def test_one_voice_throughout_is_not_split(tmp_path):
+    import numpy as np
+    from app.audio import voiceid as v
+    vid = v.VoiceID(tmp_path)
+    vid.available = True
+    A, B = _unit([1, 0, 0] + [0] * 253), _unit([0, 1, 0] + [0] * 253)
+    vid.profiles = {"dm": A, "marcus": B}
+    vid.embed_window = lambda chunk: A
+    words = [(f"w{i}", i * 0.5, i * 0.5 + 0.4) for i in range(16)]
+    assert len(v.split_by_speaker(vid, np.ones(8 * v.SR, dtype=np.int16), 0.0, words, 0.45)) == 1
+
+
+def test_voice_groups_keep_similar_lines_together_and_others_apart():
+    from app.audio.voiceid import VoiceClusters
+    c = VoiceClusters(threshold=0.6)
+    A, A2, B = _unit([1, 0.1] + [0] * 254), _unit([1, 0.2] + [0] * 254), _unit([0, 1] + [0] * 254)
+    assert [c.label("room", x) for x in (A, B, A2, B)] == [0, 1, 0, 1]
+    cent, n = c.centroid("room", 0)
+    assert n == 2 and float(cent @ A) > 0.99
+
+
+def test_whisper_gives_one_line_per_sentence_with_word_times(monkeypatch):
+    """One stretch of speech with three sentences → three results, word times in stream seconds; Whisper's
+    'probably not speech' segments (it invents 'Okay. Bye.' in silences) are dropped."""
+    import asyncio
+    from types import SimpleNamespace as NS
+
+    import numpy as np
+    from app.stt import whisper_local as wl
+
+    def seg(text, a, b, nsp=0.01, lp=-0.2):
+        words = [NS(word=" " + w, start=a + i * (b - a) / len(text.split()), end=a + (i + 1) * (b - a) / len(text.split()))
+                 for i, w in enumerate(text.split())]
+        return NS(text=" " + text, start=a, end=b, avg_logprob=lp, no_speech_prob=nsp, words=words)
+    segs = [seg("We open the door.", 0.2, 2.0), seg("Roll for initiative.", 2.4, 4.0),
+            seg("Okay. Bye.", 4.1, 4.6, nsp=0.9, lp=-1.2), seg("I attack the goblin.", 5.0, 7.5)]
+    seen = {}
+
+    class FakeModel:
+        def transcribe(self, pcm, **kw):
+            seen.update(kw)
+            return iter(segs), None
+    monkeypatch.setattr(wl, "_load_model", lambda *a: FakeModel())
+
+    async def run():
+        stt = wl.WhisperSTT(model_size="x", vocab=[], language="en")
+        await stt.send(np.zeros(8 * 16000, dtype=np.int16).tobytes())   # stream starts at 0
+        stt._buf_start = 30.0                                            # pretend this speech began at 30 s
+        await stt._transcribe(bytes(stt._buf), 30.0)
+        out = []
+        while not stt._queue.empty():
+            out.append(stt._queue.get_nowait())
+        return out
+    res = asyncio.run(run())
+    assert [r.text for r in res] == ["We open the door.", "Roll for initiative.", "I attack the goblin."]
+    assert res[1].start == 32.4 and res[1].words[0][0] == "Roll" and res[1].words[0][1] == 32.4
+    assert seen["vad_filter"] is True and seen["word_timestamps"] is True
