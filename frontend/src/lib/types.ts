@@ -124,6 +124,7 @@ export interface ActionGroup {
 }
 
 export interface ChannelStatus {
+  gate?: number; peak?: number; speech_s?: number; lines?: number;
   id: string;
   label: string;
   kind: 'room' | 'phone';

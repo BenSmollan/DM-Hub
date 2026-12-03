@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, tool } from '../lib/api';
 import { listInputDevices, micRegistry, recordClip } from '../lib/mic';
 import { notify, setState, useStore } from '../lib/store';
-import type { Person } from '../lib/types';
+import type { ChannelStatus, Person } from '../lib/types';
 import { LevelMeter, useMics } from '../components/common';
 
 const SECTIONS = [
@@ -37,6 +37,18 @@ async function saveSettings(patch: Record<string, unknown>) {
 }
 
 // ---------------------------------------------------------------------------------
+/** Plain-language state of a phone or personal mic: is its speech reaching the transcript, and if not why. */
+export function micDiagnosis(c: ChannelStatus | undefined, sttLabel: string): string {
+  if (!c) return '';
+  if (c.status === 'paused') return 'Listening is paused (top bar): nothing is transcribed until you resume.';
+  if (c.status === 'unavailable') return `Speech-to-text can’t start: ${c.error || 'see Settings → Speech'}.`;
+  if (c.status === 'retrying') return `Speech-to-text is reconnecting${c.error ? ` (${c.error})` : ''}.`;
+  if ((c.lines ?? 0) > 0) return `Working: ${c.lines} line${c.lines === 1 ? '' : 's'} transcribed from this mic.`;
+  if ((c.speech_s ?? 0) > 2) return `Speech is being transcribed (${Math.round(c.speech_s!)} s sent to ${sttLabel}); the first line can take up to half a minute.`;
+  if ((c.peak ?? 0) < (c.gate ?? 0)) return `Too quiet so far: loudest ${(c.peak ?? 0).toFixed(3)}, needs ${(c.gate ?? 0).toFixed(3)}. Speak closer to the phone.`;
+  return 'Waiting for someone to speak into it.';
+}
+
 function Mics() {
   const mics = useMics();
   const game = useStore((s) => s.game);
@@ -91,7 +103,8 @@ function Mics() {
       {phones.length > 0 && <>
         <h3>Phones connected</h3>
         {phones.map((p) => (
-          <div key={p.id} className="mic-row"><span className="label">{p.label}</span><LevelMeter level={p.level} /><span className="muted small">{p.status}</span></div>
+          <div key={p.id} className="mic-row"><span className="label">{p.label}</span><LevelMeter level={p.level} threshold={p.gate} />
+            <span className="muted small">{p.status} · {micDiagnosis(p, status?.stt_label ?? 'speech-to-text')}</span></div>
         ))}
       </>}
     </div>
@@ -213,6 +226,7 @@ function PhoneLink({ p }: { p: Person }) {
   type Link = { url: string; qr_svg: string; host: string; addresses: string[]; kinds?: Record<string, string>; firewall?: { on?: boolean; stealth?: boolean } };
   const phone = useStore((st) => st.status?.channels.find((c) => c.id === `phone:${p.id}`));
   const seen = useStore((st) => st.status?.phones_seen?.[p.id]);
+  const stt = useStore((st) => st.status?.stt_label ?? 'speech-to-text');
   const [link, setLink] = useState<Link | null>(null);
   const [err, setErr] = useState('');
   const load = () => api.post<Link>(`/api/people/${p.id}/phone`).then(setLink).catch((e) => setErr(e.message));
@@ -228,7 +242,7 @@ function PhoneLink({ p }: { p: Person }) {
           visit this website”, on Android “Advanced → Proceed”. This link only accepts {p.name}’s audio and expires when you create a new one.</p>
         <code className="small">{link.url}</code>
         <div className={`phone-live ${phone ? 'on' : ''}`}>
-          {phone ? <>● {p.name}’s phone is connected{phone.level > 0.01 ? ' and hearing them' : ' (quiet)'}</>
+          {phone ? <>● {p.name}’s phone is connected. <span className="muted">{micDiagnosis(phone, stt)}</span></>
             : seen !== undefined && seen < 600 ? <>◐ The phone reached this computer. Now tap <i>Start mic</i> on it and allow the microphone.</>
             : <>○ Waiting for {p.name}’s phone… (scan, open the page, tap Start mic)</>}
         </div>

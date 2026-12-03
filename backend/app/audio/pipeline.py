@@ -73,6 +73,11 @@ class AudioChannel:
         self.samples = 0                     # total samples received
         self.ring: deque[tuple[int, np.ndarray]] = deque()
         self.level = 0.0
+        self.noise = 0.003                   # running estimate of this mic's background level
+        self.gate = 0.0                      # level counted as speech, for the status readout
+        self.peak = 0.0                      # recent loudest level, for the status readout
+        self.speech_s = 0.0                  # seconds sent to speech-to-text so far
+        self.lines = 0                       # transcript lines produced from this mic
         self.in_speech = False
         self.last_voice = -10**9
         self.queue: deque = deque()          # ("audio", chan_sample, bytes) | ("eos",)
@@ -112,7 +117,18 @@ class AudioChannel:
         self._record(chunk)
         if self.mgr.paused:
             return
-        voiced = rms >= s["silence_threshold"]
+        # A mic in front of one person (phone, clip-on) can be much quieter than the shared room mic the
+        # silence gate was set for: judge silence against that mic's own background noise instead.
+        if rms < self.noise:
+            self.noise = 0.7 * self.noise + 0.3 * rms
+        else:
+            self.noise = 0.995 * self.noise + 0.005 * rms
+        gate = s["silence_threshold"]
+        if self.info.kind in ("phone", "personal"):
+            gate = min(gate, max(0.0035, self.noise * 3))
+        self.gate = gate
+        self.peak = max(rms, self.peak * 0.97)
+        voiced = rms >= gate
         if voiced:
             self.last_voice = self.samples
             if not self.in_speech:
@@ -187,6 +203,7 @@ class AudioChannel:
                 if item[0] == "audio":
                     await self.stt.send(item[2])
                     n = len(item[2]) // 2
+                    self.speech_s += n / SAMPLE_RATE
                     self.timemap.add(self.stream_samples, item[1], n)
                     self.stream_samples += n
                     self.unbilled_samples += n
@@ -317,7 +334,9 @@ class AudioChannel:
         return {"id": self.info.id, "label": self.info.label, "kind": self.info.kind, "person_id": self.info.person_id,
                 "status": "paused" if self.mgr.paused else self.status, "error": self.error,
                 "level": round(self.level, 4), "backlog_s": round(self.queued_samples / SAMPLE_RATE, 1),
-                "dropped_s": round(self.dropped_s, 1), "clients": self.connected_clients, "epoch": self.epoch}
+                "dropped_s": round(self.dropped_s, 1), "clients": self.connected_clients, "epoch": self.epoch,
+                "gate": round(self.gate, 4), "peak": round(self.peak, 4), "speech_s": round(self.speech_s, 1),
+                "lines": self.lines}
 
 
 class AudioManager:

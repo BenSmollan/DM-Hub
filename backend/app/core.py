@@ -334,6 +334,7 @@ class Copilot:
                                                 self.settings()["voice_match_threshold"])
             except Exception:
                 log.exception("speaker split failed")
+        ch.lines += len(parts)
         for part in parts:
             pid, src, conf, emb, label, line_epoch = await self._resolve_speaker(ch, epoch, r.speaker, part["t0"], part["t1"])
             await self.ingest_line(text=part["text"], channel=ch.info.id, epoch=line_epoch, diar_label=label,
