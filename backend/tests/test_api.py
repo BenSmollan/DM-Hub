@@ -195,3 +195,24 @@ def test_a_plugged_in_mic_can_belong_to_one_player(client):
         assert ch.info.kind == "personal" and ch.info.person_id == "marcus"
         pid, src, *_ = asyncio.run(cp._resolve_speaker(ch, 1, None, 0.0, 0.1))
         assert (pid, src) == ("marcus", "channel")
+
+
+def test_phone_certificate_meets_apples_rules(tmp_path):
+    """iOS refuses, with no way past, TLS certificates valid > 825 days or without serverAuth: the phone page
+    then never loads (a black screen)."""
+    import datetime as dt
+
+    from cryptography import x509
+    from cryptography.x509.oid import ExtendedKeyUsageOID
+
+    from app.phone import ensure_cert
+    crt, _ = ensure_cert(tmp_path, "192.168.1.20")
+    c = x509.load_pem_x509_certificate(crt.read_bytes())
+    assert (c.not_valid_after_utc - c.not_valid_before_utc) <= dt.timedelta(days=825)
+    assert ExtendedKeyUsageOID.SERVER_AUTH in c.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
+    ips = c.extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.IPAddress)
+    assert "192.168.1.20" in [str(i) for i in ips]
+    # an old-style certificate on disk is replaced
+    (tmp_path / "phone.ip").write_text("192.168.1.20")
+    crt2, _ = ensure_cert(tmp_path, "192.168.1.20")
+    assert x509.load_pem_x509_certificate(crt2.read_bytes()).serial_number != c.serial_number

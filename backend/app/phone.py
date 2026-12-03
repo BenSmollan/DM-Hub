@@ -93,8 +93,15 @@ def lan_ip() -> str:
 def ensure_cert(cert_dir: Path, ip: str) -> tuple[Path, Path]:
     cert_dir.mkdir(parents=True, exist_ok=True)
     crt, key, made_for = cert_dir / "phone.crt", cert_dir / "phone.key", cert_dir / "phone.ip"
-    if crt.exists() and key.exists() and made_for.exists() and made_for.read_text().strip() == ip:
-        return crt, key
+    want = f"{ip}|v2"                                   # v2: certificate that iPhones accept
+    if crt.exists() and key.exists() and made_for.exists() and made_for.read_text().strip() == want:
+        try:
+            from cryptography import x509 as _x
+            c = _x.load_pem_x509_certificate(crt.read_bytes())
+            if c.not_valid_after_utc - dt.datetime.now(dt.timezone.utc) > dt.timedelta(days=14):
+                return crt, key
+        except Exception:
+            pass
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import ec
@@ -108,15 +115,23 @@ def ensure_cert(cert_dir: Path, ip: str) -> tuple[Path, Path]:
         sans.append(x509.IPAddress(ipaddress.ip_address(ip)))
     except ValueError:
         pass
+    # iPhones refuse (with no "visit anyway" option) certificates that break Apple's rules: valid for at most
+    # 825 days, marked for server authentication, names in subjectAltName. 397 days keeps inside every limit.
     cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(pk.public_key())
-            .serial_number(x509.random_serial_number()).not_valid_before(now - dt.timedelta(days=1))
-            .not_valid_after(now + dt.timedelta(days=825))
-            .add_extension(x509.SubjectAlternativeName(sans), critical=False).sign(pk, hashes.SHA256()))
+            .serial_number(x509.random_serial_number()).not_valid_before(now - dt.timedelta(hours=1))
+            .not_valid_after(now + dt.timedelta(days=397))
+            .add_extension(x509.SubjectAlternativeName(sans), critical=False)
+            .add_extension(x509.ExtendedKeyUsage([x509.oid.ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
+            .add_extension(x509.KeyUsage(digital_signature=True, key_encipherment=False, content_commitment=False,
+                                         data_encipherment=False, key_agreement=True, key_cert_sign=False,
+                                         crl_sign=False, encipher_only=False, decipher_only=False), critical=True)
+            .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+            .sign(pk, hashes.SHA256()))
     crt.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
     key.write_bytes(pk.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
                                      serialization.NoEncryption()))
     key.chmod(0o600)
-    made_for.write_text(ip)
+    made_for.write_text(f"{ip}|v2")
     return crt, key
 
 
