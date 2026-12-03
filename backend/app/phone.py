@@ -165,6 +165,10 @@ def build_phone_app(cp: "Copilot", tokens: PhoneTokens) -> FastAPI:
         pid = tokens.person(t)
         if not pid or pid not in cp.log.state["people"]:
             return HTMLResponse("<h2>This link has expired. Ask the DM for a new QR code.</h2>", status_code=403)
+        if not hasattr(cp, "phone_seen"):
+            cp.phone_seen = {}
+        cp.phone_seen[pid] = time.time()            # the DM's screen shows "the phone reached this computer"
+        cp.status_changed()
         p = cp.log.state["people"][pid]
         label = p["name"] + (f" ({p['character_name']})" if p.get("character_name") else "")
         return HTMLResponse(page.replace("{{NAME}}", label))
@@ -256,3 +260,23 @@ async def serve_phone(cp: "Copilot", tokens: PhoneTokens) -> asyncio.Task | None
         except (SystemExit, OSError) as e:
             log.error("phone mic server could not start on port %s: %s", env.phone_port, e)
     return asyncio.create_task(run())
+
+
+_FW: dict = {}
+
+
+def mac_firewall() -> dict:
+    """On a Mac: is the application firewall on, and in stealth mode? (Either can silently block phones.)"""
+    import shutil
+    import subprocess
+    tool = "/usr/libexec/ApplicationFirewall/socketfilterfw"
+    if _FW or not shutil.os.path.exists(tool):
+        return _FW
+    def ask(flag: str) -> str:
+        try:
+            return subprocess.run([tool, flag], capture_output=True, text=True, timeout=3).stdout.lower()
+        except Exception:
+            return ""
+    g, st = ask("--getglobalstate"), ask("--getstealthmode")
+    _FW.update({"on": "enabled" in g and "disabled" not in g, "stealth": "on" in st and "off" not in st})
+    return _FW

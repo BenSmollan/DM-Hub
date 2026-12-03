@@ -137,6 +137,7 @@ export interface ChannelStatus {
 }
 
 export interface Status {
+  phones_seen?: Record<string, number>;   // person id -> seconds since their phone last opened the mic page
   listening: boolean;
   pause_reason: string;
   stt_provider: string;

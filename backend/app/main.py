@@ -429,8 +429,9 @@ def create_app(db_url: str | None = None, *, phone: bool | None = None) -> FastA
         url = phone_url(tokens.issue(person_id), host)
         svg = segno.make(url, error="m").svg_inline(scale=6, dark="#000", light="#fff", border=3,
                                                      omitsize=True)   # viewBox only: scales to its box, never cropped
+        from .phone import mac_firewall
         return {"url": url, "qr_svg": svg, "host": host or url.split("//")[1].split(":")[0],
-                "addresses": lan_candidates()}
+                "addresses": lan_candidates(), "firewall": mac_firewall()}
 
     # ---------------------------------------------------------------- websockets
     @app.websocket("/ws/ui")

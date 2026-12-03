@@ -772,3 +772,6 @@ table.privacy td.ok { color: var(--ok); }
 .tips { margin: 6px 0 14px; padding-left: 20px; } .tips li { margin: 4px 0; }
 .phone-live { margin: 10px 0 4px; font-weight: 700; color: var(--muted); }
 .phone-live.on { color: var(--ok); }
+.phone-help { margin: 6px 0; font-size: .9rem; color: var(--muted); }
+.phone-help summary { cursor: pointer; color: var(--accent); font-weight: 700; }
+.phone-help ol { padding-left: 20px; } .phone-help li { margin: 5px 0; }

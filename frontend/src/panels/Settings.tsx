@@ -204,8 +204,9 @@ function Enroll({ p, samples }: { p: Person; samples: number }) {
 }
 
 function PhoneLink({ p }: { p: Person }) {
-  type Link = { url: string; qr_svg: string; host: string; addresses: string[] };
+  type Link = { url: string; qr_svg: string; host: string; addresses: string[]; firewall?: { on?: boolean; stealth?: boolean } };
   const phone = useStore((st) => st.status?.channels.find((c) => c.id === `phone:${p.id}`));
+  const seen = useStore((st) => st.status?.phones_seen?.[p.id]);
   const [link, setLink] = useState<Link | null>(null);
   const [err, setErr] = useState('');
   const load = () => api.post<Link>(`/api/people/${p.id}/phone`).then(setLink).catch((e) => setErr(e.message));
@@ -222,8 +223,31 @@ function PhoneLink({ p }: { p: Person }) {
         <code className="small">{link.url}</code>
         <div className={`phone-live ${phone ? 'on' : ''}`}>
           {phone ? <>● {p.name}’s phone is connected{phone.level > 0.01 ? ' and hearing them' : ' (quiet)'}</>
+            : seen !== undefined && seen < 600 ? <>◐ The phone reached this computer. Now tap <i>Start mic</i> on it and allow the microphone.</>
             : <>○ Waiting for {p.name}’s phone… (scan, open the page, tap Start mic)</>}
         </div>
+        {!phone && link.firewall?.on && (
+          <div className="card warn small">This Mac’s firewall is on{link.firewall.stealth ? ' in stealth mode' : ''}, which can silently block
+            phones (they show a black screen). System Settings → Network → Firewall → Options: allow incoming connections for
+            <b> python</b>{link.firewall.stealth ? ' and turn off stealth mode' : ''}, then quit and reopen DM Copilot.</div>
+        )}
+        {!phone && (seen === undefined || seen >= 600) && (
+          <details className="phone-help">
+            <summary>Phone shows a black or empty screen?</summary>
+            <p>That means the phone can’t reach this computer (it keeps waiting for an answer). This line turns to
+              “reached this computer” the moment it does. Check, in order:</p>
+            <ol>
+              <li>The phone is on the <b>same Wi-Fi</b> as this computer: not mobile data, not a guest network.</li>
+              <li>The address in the link above starts the same way as this computer’s Wi-Fi address (usually <code>192.168.</code>).
+                If not, pick another one from the list above and scan again.</li>
+              <li><b>The Mac’s firewall:</b> System Settings → Network → Firewall. If it’s on, open <i>Options</i> and set
+                <b>python</b> (or DM Copilot) to <i>Allow incoming connections</i>, and turn off <i>stealth mode</i>.
+                Then quit DM Copilot and open it again.</li>
+              <li>Some routers keep devices apart (“client isolation” / “AP isolation”). If the above is all fine, try a phone hotspot
+                from another phone with both this computer and the player’s phone joined to it.</li>
+            </ol>
+          </details>
+        )}
         {link.addresses.length > 1 && (
           <label className="row tight small">Phone can’t connect? Try another address of this computer:
             <select value={link.host} onChange={async (e) => { await api.put('/api/settings', { phone_host: e.target.value }); load(); }}>

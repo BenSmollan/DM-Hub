@@ -168,6 +168,7 @@ def test_phone_mic_sends_audio_over_plain_https_requests(client):
     tok = tokens.issue("marcus")
     with TestClient(build_phone_app(cp, tokens)) as phone:
         assert "Table mic for Marcus" in phone.get(f"/phone?t={tok}").text
+        assert cp.status()["phones_seen"]["marcus"] <= 1          # the DM sees "the phone reached this computer"
         chunk = (np.sin(np.arange(4000) / 5) * 8000).astype(np.int16).tobytes()
         r = phone.post(f"/audio?t={tok}", content=chunk)
         assert r.status_code == 200 and r.json()["ok"]

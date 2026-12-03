@@ -8,6 +8,7 @@ manual mode and are reported as status, never raised into the UI loop.
 from __future__ import annotations
 
 import asyncio
+import time
 import logging
 import shutil
 from collections import OrderedDict
@@ -501,6 +502,7 @@ class Copilot:
             "stt_ready": eff != "deepgram" or bool(env.deepgram_api_key),
             "llm_ready": bool(env.anthropic_api_key),
             "channels": self.audio.describe(),
+            "phones_seen": {pid: round(time.time() - t) for pid, t in getattr(self, "phone_seen", {}).items()},
             "cost": {"session_usd": round(self.session_cost, 4), "cap_usd": s["spend_cap_usd"]},
             "voice": self.voice_summary(),
             "phone_enabled": env.phone_enabled,
