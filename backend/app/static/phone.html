@@ -14,7 +14,8 @@
   button.on { background: #2e3440; color: #e8e8ea; }
   .meter { width: 260px; height: 12px; background: #2a2e37; border-radius: 6px; overflow: hidden; margin: 24px auto 8px; }
   .meter div { height: 100%; width: 0; background: #4cb944; transition: width 80ms linear; }
-  #st { font-size: 15px; color: #9aa0ab; min-height: 1.4em; }
+  #st { font-size: 15px; color: #9aa0ab; min-height: 1.4em; max-width: 340px; }
+  #st.ok { color: #7dbb95; } #st.bad { color: #ff9a80; }
 </style>
 </head>
 <body>
@@ -26,53 +27,84 @@
 <script>
 const WORKLET = __WORKLET__;  // injected as a JSON string by the server
 const token = new URLSearchParams(location.search).get('t');
-let ctx, stream, node, ws, wake, running = false, retry = 0;
+const AUDIO_URL = `/audio?t=${encodeURIComponent(token)}`;
+let ctx, stream, node, wake, running = false, timer = null, pending = [], pendingBytes = 0, failures = 0, sending = false;
 const $ = (id) => document.getElementById(id);
-const status = (t) => $('st').textContent = t;
+const status = (t, cls = '') => { $('st').textContent = t; $('st').className = cls; };
 
-function connect() {
-  ws = new WebSocket(`wss://${location.host}/ws?t=${encodeURIComponent(token)}`);
-  ws.binaryType = 'arraybuffer';
-  ws.onopen = () => { retry = 0; status('Live — listening'); };
-  ws.onclose = (e) => {
-    if (e.code === 4403) { status('Link expired — ask the DM for a new QR code'); stop(); return; }
-    if (!running) return;
-    status('Reconnecting…');
-    setTimeout(connect, Math.min(1000 * 2 ** retry++, 10000));
-  };
+// Audio goes up as small HTTPS posts (4 a second). iPhone Safari won't open a secure WebSocket to the DM's
+// self-signed certificate even after "visit this website", but it does allow ordinary requests to this page.
+async function flush() {
+  if (sending || !running) return;
+  const parts = pending; pending = []; pendingBytes = 0;
+  const body = new Uint8Array(parts.reduce((n, p) => n + p.byteLength, 0));
+  let o = 0; for (const p of parts) { body.set(new Uint8Array(p), o); o += p.byteLength; }
+  sending = true;
+  try {
+    const r = await fetch(AUDIO_URL, { method: 'POST', body, headers: { 'content-type': 'application/octet-stream' }, cache: 'no-store' });
+    if (r.status === 403) { stop(); status('This link has expired — ask the DM for a new QR code.', 'bad'); return; }
+    const j = await r.json();
+    failures = 0;
+    status(j.listening ? 'Live ✓  The DM’s computer is hearing this phone.' : 'Connected ✓  (the DM has paused listening)', 'ok');
+  } catch (e) {
+    failures++;
+    if (body.byteLength && pendingBytes < 16000 * 2 * 10) { pending.unshift(body.buffer); pendingBytes += body.byteLength; }  // keep ~10 s
+    status(failures > 2 ? 'Can’t reach the DM’s computer. Is this phone on the same Wi-Fi?' : 'Connecting…', failures > 2 ? 'bad' : '');
+  } finally { sending = false; }
 }
+
 async function start() {
-  stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-  try { ctx = new AudioContext({ sampleRate: 16000 }); } catch { ctx = new AudioContext(); }
+  // Safari only allows sound to start straight from the tap: make the audio engine before anything else
+  const AC = window.AudioContext || window.webkitAudioContext;
+  try { ctx = new AC({ sampleRate: 16000 }); } catch { ctx = new AC(); }
+  ctx.resume();
+  status('Asking for the microphone…');
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  } catch (e) {
+    ctx.close(); ctx = null;
+    const how = /iPhone|iPad/.test(navigator.userAgent) ? 'Settings → Safari → Microphone → Allow, then reload this page.'
+      : 'allow the microphone for this page (the lock icon next to the address), then reload.';
+    throw new Error(e.name === 'NotAllowedError' ? 'Microphone not allowed: ' + how : (e.message || e.name));
+  }
   const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }));
   await ctx.audioWorklet.addModule(url);
   let src;
   try { src = ctx.createMediaStreamSource(stream); }
-  catch { await ctx.close(); ctx = new AudioContext(); await ctx.audioWorklet.addModule(url); src = ctx.createMediaStreamSource(stream); }
+  catch { await ctx.close(); ctx = new AC(); ctx.resume(); await ctx.audioWorklet.addModule(url); src = ctx.createMediaStreamSource(stream); }
   node = new AudioWorkletNode(ctx, 'pcm16-downsampler');
   node.port.onmessage = ({ data }) => {
     $('lvl').style.width = Math.min(100, data.rms * 400) + '%';
-    if (ws && ws.readyState === 1) ws.send(data.pcm);
+    pending.push(data.pcm); pendingBytes += data.pcm.byteLength;
   };
-  src.connect(node);
+  const mute = ctx.createGain(); mute.gain.value = 0;      // Safari only runs connected nodes; play nothing
+  src.connect(node); node.connect(mute); mute.connect(ctx.destination);
+  await ctx.resume();
   running = true;
-  connect();
+  status('Connecting…');
+  timer = setInterval(flush, 250);
   try { wake = await navigator.wakeLock.request('screen'); } catch {}
   $('go').textContent = 'Stop mic'; $('go').classList.add('on');
 }
 function stop() {
   running = false;
-  if (ws) ws.close();
+  if (timer) clearInterval(timer); timer = null; pending = []; pendingBytes = 0;
   if (stream) stream.getTracks().forEach(t => t.stop());
   if (ctx) ctx.close();
   if (wake) wake.release();
   $('go').textContent = 'Start mic'; $('go').classList.remove('on'); $('lvl').style.width = '0';
 }
-$('go').onclick = () => running ? (stop(), status('Stopped')) :
-  start().catch(e => status('Microphone blocked: ' + e.message));
+$('go').onclick = () => running ? (stop(), status('Stopped')) : start().catch(e => { stop(); status(e.message, 'bad'); });
 document.addEventListener('visibilitychange', async () => {
-  if (running && document.visibilityState === 'visible') { try { wake = await navigator.wakeLock.request('screen'); } catch {} }
+  if (!running) return;
+  if (document.visibilityState === 'visible') {
+    try { wake = await navigator.wakeLock.request('screen'); } catch {}
+    if (ctx && ctx.state !== 'running') ctx.resume();
+  } else {
+    status('Keep this page open: the mic pauses while the phone is locked or on another app.');
+  }
 });
+if (!window.isSecureContext || !navigator.mediaDevices) status('Open this page from the QR code (it must start with https://).', 'bad');
 </script>
 </body>
 </html>

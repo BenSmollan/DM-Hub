@@ -205,6 +205,7 @@ function Enroll({ p, samples }: { p: Person; samples: number }) {
 
 function PhoneLink({ p }: { p: Person }) {
   type Link = { url: string; qr_svg: string; host: string; addresses: string[] };
+  const phone = useStore((st) => st.status?.channels.find((c) => c.id === `phone:${p.id}`));
   const [link, setLink] = useState<Link | null>(null);
   const [err, setErr] = useState('');
   const load = () => api.post<Link>(`/api/people/${p.id}/phone`).then(setLink).catch((e) => setErr(e.message));
@@ -219,6 +220,10 @@ function PhoneLink({ p }: { p: Person }) {
         <p className="muted small">The page uses a self-signed certificate so the phone may warn once: on iPhone tap “Show Details →
           visit this website”, on Android “Advanced → Proceed”. This link only accepts {p.name}’s audio and expires when you create a new one.</p>
         <code className="small">{link.url}</code>
+        <div className={`phone-live ${phone ? 'on' : ''}`}>
+          {phone ? <>● {p.name}’s phone is connected{phone.level > 0.01 ? ' and hearing them' : ' (quiet)'}</>
+            : <>○ Waiting for {p.name}’s phone… (scan, open the page, tap Start mic)</>}
+        </div>
         {link.addresses.length > 1 && (
           <label className="row tight small">Phone can’t connect? Try another address of this computer:
             <select value={link.host} onChange={async (e) => { await api.put('/api/settings', { phone_host: e.target.value }); load(); }}>

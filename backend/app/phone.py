@@ -16,11 +16,12 @@ import json
 import logging
 import secrets
 import socket
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import HTMLResponse, JSONResponse
 
 from .audio.pipeline import ChannelInfo
 from .config import env
@@ -144,7 +145,17 @@ def phone_url(token: str, host: str | None = None) -> str:
 
 
 def build_phone_app(cp: "Copilot", tokens: PhoneTokens) -> FastAPI:
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def lifespan(app):
+        task = asyncio.create_task(reaper())                 # drops phones that stopped sending
+        try:
+            yield
+        finally:
+            task.cancel()
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     static = Path(__file__).parent / "static"
     worklet = json.dumps((static / "pcm-worklet.js").read_text()).replace("</", "<\\/")
     page = (static / "phone.html").read_text().replace("__WORKLET__", worklet)
@@ -157,6 +168,45 @@ def build_phone_app(cp: "Copilot", tokens: PhoneTokens) -> FastAPI:
         p = cp.log.state["people"][pid]
         label = p["name"] + (f" ({p['character_name']})" if p.get("character_name") else "")
         return HTMLResponse(page.replace("{{NAME}}", label))
+
+    # Audio arrives as small HTTPS posts rather than a WebSocket: iPhone Safari refuses secure WebSockets to a
+    # self-signed certificate even after the player taps "visit this website", while ordinary requests to the
+    # page's own address are allowed. A phone that stops posting for a few seconds is treated as gone.
+    live: dict[str, dict] = {}
+
+    async def reaper():
+        while True:
+            await asyncio.sleep(2)
+            now = time.monotonic()
+            for pid, st in list(live.items()):
+                if now - st["seen"] > 6:
+                    live.pop(pid, None)
+                    await cp.audio.remove(f"phone:{pid}")
+                    cp.status_changed()
+
+    @app.post("/audio")
+    async def phone_audio(request: Request, t: str = ""):
+        pid = tokens.person(t)
+        if not pid or pid not in cp.log.state["people"]:
+            return JSONResponse({"ok": False, "error": "expired"}, status_code=403)
+        body = await request.body()
+        info = ChannelInfo(id=f"phone:{pid}", label=f"{cp.person_name(pid)}'s phone", kind="phone", person_id=pid)
+        st = live.get(pid)
+        if st is None:
+            st = live[pid] = {"seen": 0.0}
+            ch = cp.audio.channel(info)
+            ch.connected_clients = max(ch.connected_clients, 1)
+            cp.status_changed()
+        st["seen"] = time.monotonic()
+        ch = cp.audio.channel(info)
+        if body:
+            ch.feed(body)
+        return {"ok": True, "listening": not cp.audio.paused}
+
+    @app.get("/ping")
+    async def phone_ping(t: str = ""):
+        pid = tokens.person(t)
+        return {"ok": bool(pid and pid in cp.log.state["people"])}
 
     @app.websocket("/ws")
     async def phone_ws(ws: WebSocket, t: str = ""):
@@ -196,7 +246,7 @@ async def serve_phone(cp: "Copilot", tokens: PhoneTokens) -> asyncio.Task | None
 
     crt, key = ensure_cert(env.cert_dir, lan_ip())
     config = uvicorn.Config(build_phone_app(cp, tokens), host="0.0.0.0", port=env.phone_port,
-                            ssl_certfile=str(crt), ssl_keyfile=str(key), log_level="warning", lifespan="off")
+                            ssl_certfile=str(crt), ssl_keyfile=str(key), log_level="warning", lifespan="on")
     server = uvicorn.Server(config)
     server.install_signal_handlers = lambda: None  # the main server owns signals
 

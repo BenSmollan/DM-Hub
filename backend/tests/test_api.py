@@ -155,3 +155,23 @@ def test_bundled_srd_data_is_in_the_repository():
     if not (root / ".git").exists():
         return
     assert "2014/monsters.json.gz" in tracked and "2024/spells.json.gz" in tracked
+
+
+def test_phone_mic_sends_audio_over_plain_https_requests(client):
+    """iPhone Safari won't open a WebSocket to a self-signed certificate, so phones post audio chunks."""
+    import numpy as np
+    from fastapi.testclient import TestClient
+
+    from app.phone import PhoneTokens, build_phone_app
+    cp = client.app_state.cp
+    tokens = PhoneTokens(cp)
+    tok = tokens.issue("marcus")
+    with TestClient(build_phone_app(cp, tokens)) as phone:
+        assert "Table mic for Marcus" in phone.get(f"/phone?t={tok}").text
+        chunk = (np.sin(np.arange(4000) / 5) * 8000).astype(np.int16).tobytes()
+        r = phone.post(f"/audio?t={tok}", content=chunk)
+        assert r.status_code == 200 and r.json()["ok"]
+        ch = cp.audio.channels.get("phone:marcus")
+        assert ch is not None and ch.samples == 4000 and ch.info.person_id == "marcus"
+        assert phone.post("/audio?t=wrong", content=chunk).status_code == 403
+        assert tokens.issue("marcus") != tok and phone.post(f"/audio?t={tok}", content=chunk).status_code == 403  # old link expired
