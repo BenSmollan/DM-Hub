@@ -226,3 +226,51 @@ def test_phone_address_prefers_wifi_over_a_vpn_tunnel(monkeypatch):
     monkeypatch.setattr(ph.shutil if hasattr(ph, "shutil") else __import__("shutil"), "which", lambda n: None)
     assert ph.lan_candidates()[:2] == ["10.11.185.121", "10.100.0.2"]
     assert ph.lan_ip() == "10.11.185.121"
+
+
+def _fake_mic(cid, kind, noise, level, person=None):
+    from types import SimpleNamespace as NS
+
+    import numpy as np
+    return NS(info=NS(id=cid, kind=kind, person_id=person), noise=noise, wall_time=lambda t: 1000.0 + t,
+              slice=lambda a, b: (np.ones(max(0, b - a)) * level * 32768).astype(np.int16))
+
+
+def test_one_sentence_heard_by_two_mics_becomes_one_line(client):
+    """Laptop + phone both hear Marcus: keep the copy from the mic nearest the speaker. And when the DM speaks,
+    Marcus's phone overhears: keep the laptop's copy, not a line credited to Marcus."""
+    import asyncio
+    cp = client.app_state.cp
+    cp.DUP_HOLD_S = 0.0
+    got = []
+
+    async def record(item):
+        got.append((item["ch"].info.id, item["text"]))
+    cp._ingest_heard = record
+    laptop = _fake_mic("room:laptop", "room", noise=0.004, level=0.02)
+    phone = _fake_mic("phone:marcus", "phone", noise=0.003, level=0.12, person="marcus")
+
+    async def run(items):
+        got.clear()
+        for it in items:
+            cp._hold_for_duplicates(it)
+        while cp._held:
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(0.5)
+    base = {"epoch": 1, "label": None, "command": False, "confidence": None}
+    # Marcus speaks into his phone; the laptop hears him faintly
+    asyncio.run(run([{**base, "ch": laptop, "t0": 10.0, "t1": 13.0, "text": "I search the chest for traps."},
+                     {**base, "ch": phone, "t0": 10.2, "t1": 13.1, "text": "I search the chest for traps!"}]))
+    assert got == [("phone:marcus", "I search the chest for traps!")]
+    # the DM speaks by the laptop; Marcus's phone overhears quietly
+    laptop2 = _fake_mic("room:laptop", "room", noise=0.004, level=0.08)
+    phone2 = _fake_mic("phone:marcus", "phone", noise=0.003, level=0.006, person="marcus")
+    asyncio.run(run([{**base, "ch": laptop2, "t0": 20.0, "t1": 23.0, "text": "The door creaks open onto a dark hall."},
+                     {**base, "ch": phone2, "t0": 20.1, "t1": 23.0, "text": "the door creaks open onto a dark hall"}]))
+    assert got == [("room:laptop", "The door creaks open onto a dark hall.")]
+    # the laptop also caught someone else in the same stretch: those words survive as their own line
+    asyncio.run(run([{**base, "ch": laptop, "t0": 30.0, "t1": 36.0,
+                      "text": "I search the chest for traps. Careful, it might be cursed you know."},
+                     {**base, "ch": phone, "t0": 30.1, "t1": 32.5, "text": "I search the chest for traps."}]))
+    assert ("phone:marcus", "I search the chest for traps.") in got
+    assert ("room:laptop", "Careful, it might be cursed you know.") in got

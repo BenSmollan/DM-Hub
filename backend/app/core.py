@@ -11,7 +11,7 @@ import asyncio
 import time
 import logging
 import shutil
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
@@ -47,6 +47,9 @@ class Copilot:
         self.epoch_votes: dict[str, str] = {}
         from .audio.voiceid import VoiceClusters
         self.voice_clusters = VoiceClusters(threshold=0.6)
+        self._held: list[dict] = []                 # lines waiting to see if another mic heard them too
+        self._heard: deque = deque()                # recently ingested lines (for the same check)
+        self._dup_task: asyncio.Task | None = None
         import time as _t
         self.voice_run = 1_000_000 + int(_t.time()) % 1_000_000_000   # names taught to our voice groups belong to this run
         self._settings: dict = {}
@@ -336,12 +339,90 @@ class Copilot:
                 log.exception("speaker split failed")
         ch.lines += len(parts)
         for part in parts:
-            pid, src, conf, emb, label, line_epoch = await self._resolve_speaker(ch, epoch, r.speaker, part["t0"], part["t1"])
-            await self.ingest_line(text=part["text"], channel=ch.info.id, epoch=line_epoch, diar_label=label,
-                                   person_id=pid, speaker_source="command" if command else src, speaker_conf=conf,
-                                   t_start=part["t0"], t_end=part["t1"], confidence=r.confidence,
-                                   provider=effective_provider(self.settings()), embedding=emb, listen=not command)
+            item = {"ch": ch, "epoch": epoch, "label": r.speaker, "t0": part["t0"], "t1": part["t1"], "text": part["text"],
+                    "command": command, "confidence": r.confidence}
+            if len(self.audio.channels) > 1 and not command:
+                self._hold_for_duplicates(item)        # another mic may have heard the same sentence
+            else:
+                await self._ingest_heard(item)
         self.hub.send("interim", {"channel": ch.info.id, "text": "", "diar_label": r.speaker})
+
+    # ------------------------------------------------------------------ one sentence, several mics
+    DUP_HOLD_S = 2.0       # minimum wait; then until the other mics have caught up (at most 25 s more)
+
+    def _hold_for_duplicates(self, item: dict) -> None:
+        """With several mics live (laptop + phones), the same sentence is often heard by more than one. Hold each
+        line briefly, then keep the copy from the mic closest to the speaker (highest level over that mic's own
+        background noise) and drop the others; words a losing copy heard that the winner didn't are kept."""
+        ch = item["ch"]
+        item["w0"], item["w1"] = ch.wall_time(item["t0"]), ch.wall_time(item["t1"])
+        pcm = ch.slice(int(item["t0"] * SAMPLE_RATE), int(item["t1"] * SAMPLE_RATE)).astype(np.float32) / 32768
+        loud = float(np.sqrt(np.mean(pcm ** 2))) if len(pcm) else 0.0
+        item["snr"] = loud / max(getattr(ch, "noise", 0.003), 0.0005)
+        item["tokens"] = item["text"].split()
+        item["words"] = [_norm_word(t) for t in item["tokens"]]
+        item["release"] = time.time() + self.DUP_HOLD_S
+        self._held.append(item)
+        if self._dup_task is None or self._dup_task.done():
+            self._dup_task = asyncio.get_running_loop().create_task(self._release_held())
+
+    async def _release_held(self) -> None:
+        while self._held:
+            await asyncio.sleep(0.4)
+            now = time.time()
+
+            def ready(x: dict) -> bool:
+                """Every other mic that heard speech then has finished transcribing that stretch (or 25 s passed)."""
+                if now < x["release"]:
+                    return False
+                if now > x["release"] + 25:
+                    return True
+                for c in list(self.audio.channels.values()):
+                    if c is x["ch"] or not c.heard_speech(x["w0"], x["w1"]):
+                        continue
+                    if c.result_wall < x["w1"] - 1.0 and (c.queue or c.stt is not None):
+                        return False
+                return True
+            for item in sorted([x for x in self._held if ready(x)], key=lambda x: x["w0"]):
+                if item not in self._held:
+                    continue
+                self._held.remove(item)
+                others = [x for x in self._held + list(self._heard) if x["ch"] is not item["ch"]]
+                beaten, keep = False, list(range(len(item["words"])))
+                for o in others:
+                    if not _overlap(item, o):
+                        continue
+                    common = _common_words(item["words"], o["words"])
+                    if common < 2 or common < 0.5 * min(len(item["words"]), len(o["words"])):
+                        continue                                    # different sentences at the same time
+                    if o["snr"] > item["snr"]:
+                        beaten = True
+                        keep = [i for i in keep if i in set(_without_idx(item["words"], o["words"]))]
+                    elif o in self._held:                           # this copy wins: the other is dropped
+                        self._held.remove(o)
+                if beaten:
+                    if len(keep) >= 4 and len(keep) >= 0.3 * len(item["words"]):
+                        toks = [item["tokens"][i] for i in keep]
+                        item = {**item, "text": " ".join(toks), "tokens": toks, "words": [item["words"][i] for i in keep]}
+                    else:
+                        log.info("dropped a duplicate heard on %s: %s", item["ch"].info.id, item["text"][:60])
+                        continue
+                self._heard.append(item)
+                try:
+                    await self._ingest_heard(item)
+                except Exception:
+                    log.exception("ingest failed")
+            cutoff = time.time() - 60
+            while self._heard and self._heard[0]["w1"] < cutoff:
+                self._heard.popleft()
+
+    async def _ingest_heard(self, item: dict) -> None:
+        ch = item["ch"]
+        pid, src, conf, emb, label, line_epoch = await self._resolve_speaker(ch, item["epoch"], item["label"], item["t0"], item["t1"])
+        await self.ingest_line(text=item["text"], channel=ch.info.id, epoch=line_epoch, diar_label=label,
+                               person_id=pid, speaker_source="command" if item["command"] else src, speaker_conf=conf,
+                               t_start=item["t0"], t_end=item["t1"], confidence=item["confidence"],
+                               provider=effective_provider(self.settings()), embedding=emb, listen=not item["command"])
 
     async def _resolve_speaker(self, ch: AudioChannel, epoch: int, label: int | None, t0: float, t1: float):
         """Phone channel = ground truth; then DM-taught voice labels; then enrolled voiceprints."""
@@ -634,3 +715,29 @@ class Copilot:
 
 
 __all__ = ["Copilot", "ChannelInfo"]
+
+
+
+def _norm_word(t: str) -> str:
+    import re
+    return re.sub(r"[^a-z0-9']", "", t.lower())
+
+
+def _common_words(a: list[str], b: list[str]) -> int:
+    import difflib
+    return sum(m.size for m in difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks())
+
+
+def _without_idx(a: list[str], b: list[str]) -> list[int]:
+    """Positions of a's words that aren't part of the stretches it shares with b."""
+    import difflib
+    keep = [True] * len(a)
+    for m in difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks():
+        if m.size >= 2:
+            for i in range(m.a, m.a + m.size):
+                keep[i] = False
+    return [i for i, k in enumerate(keep) if k]
+
+
+def _overlap(x: dict, y: dict, slack: float = 1.5) -> bool:
+    return x["w0"] - slack < y["w1"] and y["w0"] - slack < x["w1"]

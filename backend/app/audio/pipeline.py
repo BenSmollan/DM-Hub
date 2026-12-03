@@ -72,6 +72,9 @@ class AudioChannel:
         self.info, self.mgr = info, mgr
         self.samples = 0                     # total samples received
         self.ring: deque[tuple[int, np.ndarray]] = deque()
+        self.walls: deque[tuple[int, float]] = deque()   # (sample, wall-clock time) per chunk
+        self.voiced_walls: deque[float] = deque()          # when this mic heard speech (last 2 minutes)
+        self.result_wall = 0.0                             # transcribed up to this wall-clock time
         self.level = 0.0
         self.noise = 0.003                   # running estimate of this mic's background level
         self.gate = 0.0                      # level counted as speech, for the status readout
@@ -112,8 +115,11 @@ class AudioChannel:
         start = self.samples
         self.samples += len(arr)
         self.ring.append((start, arr))
+        self.walls.append((start, time.time() - len(arr) / SAMPLE_RATE))   # when this audio was spoken
         while self.ring and self.ring[0][0] < self.samples - RING_SECONDS * SAMPLE_RATE:
             self.ring.popleft()
+        while self.walls and self.walls[0][0] < self.samples - RING_SECONDS * SAMPLE_RATE:
+            self.walls.popleft()
         self._record(chunk)
         if self.mgr.paused:
             return
@@ -129,6 +135,10 @@ class AudioChannel:
         self.gate = gate
         self.peak = max(rms, self.peak * 0.97)
         voiced = rms >= gate
+        if voiced:
+            self.voiced_walls.append(time.time())
+            while self.voiced_walls and self.voiced_walls[0] < time.time() - 120:
+                self.voiced_walls.popleft()
         if voiced:
             self.last_voice = self.samples
             if not self.in_speech:
@@ -155,6 +165,22 @@ class AudioChannel:
                 n = len(item[2]) // 2
                 self.queued_samples -= n
                 self.dropped_s += n / SAMPLE_RATE
+
+    def heard_speech(self, w0: float, w1: float) -> bool:
+        return any(w0 - 1.0 <= w <= w1 + 1.0 for w in self.voiced_walls)
+
+    def wall_time(self, t: float) -> float:
+        """Channel seconds -> wall-clock time, so lines from different mics can be compared."""
+        x = int(t * SAMPLE_RATE)
+        best = None
+        for st, w in self.walls:
+            if st <= x:
+                best = (st, w)
+            else:
+                break
+        if best is None:
+            return self.walls[0][1] if self.walls else time.time()
+        return best[1] + (x - best[0]) / SAMPLE_RATE
 
     def slice(self, a: int, b: int) -> np.ndarray:
         parts = [arr[max(0, a - st): max(0, b - st)] for st, arr in self.ring if st < b and st + len(arr) > a]
@@ -247,6 +273,8 @@ class AudioChannel:
         try:
             async for r in backend.results():
                 t0, t1 = tmap.to_channel(r.start), tmap.to_channel(r.end)
+                if r.is_final:
+                    self.result_wall = max(self.result_wall, self.wall_time(t1))
                 if r.words:
                     r.words = [(w, tmap.to_channel(a), tmap.to_channel(b)) for w, a, b in r.words]
                 try:

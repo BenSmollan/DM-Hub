@@ -28,6 +28,27 @@ def _load_model(size: str, device: str):
     return WhisperModel(size, device=device, compute_type=compute)
 
 
+PHANTOMS = ("thank you", "thanks for watching", "thank you for watching", "please subscribe", "subscribe",
+            "see you in the next", "bye", "you", "so", "all right", "okay", "the end")
+
+
+def _real_speech(seg) -> bool:
+    """Whisper invents short phrases in near-silence ("Thank you.", "All right.", "So."). Drop a segment when
+    Whisper itself doubts it: probably not speech, or short and unsure, or a known phantom phrase it isn't
+    confident about. A confident short answer ("No.") from a player is kept."""
+    import re
+    text = re.sub(r"[^a-z0-9' ]", "", seg.text.lower()).strip()
+    n = len(text.split())
+    if seg.no_speech_prob > 0.6 and seg.avg_logprob < -0.8:
+        return False
+    if n <= 3 and (seg.no_speech_prob > 0.35 or seg.avg_logprob < -0.75):
+        return False
+    if any(text == p or text.startswith(p + " ") and n <= 6 for p in PHANTOMS) and \
+            (seg.no_speech_prob > 0.15 or seg.avg_logprob < -0.45):
+        return False
+    return bool(text)
+
+
 class WhisperSTT(STTBackend):
     name = "whisper"
 
@@ -79,7 +100,7 @@ class WhisperSTT(STTBackend):
                                            condition_on_previous_text=False)
                 return [(s.text.strip(), s.start, s.end, s.avg_logprob,
                          [(w.word.strip(), w.start, w.end) for w in (s.words or []) if w.word.strip()])
-                        for s in segs if not (s.no_speech_prob > 0.6 and s.avg_logprob < -0.8)]
+                        for s in segs if _real_speech(s)]
 
             try:
                 segs = await asyncio.to_thread(run)
@@ -96,6 +117,8 @@ class WhisperSTT(STTBackend):
                     groups[-1].append(sg)
                 else:
                     groups.append([sg])
+            if not groups:                       # nothing said: still tell the app this stretch is done
+                self._emit(STTResult("", True, start, start + len(pcm) / SAMPLE_RATE))
             for g in groups:
                 text = " ".join(x[0] for x in g).strip()
                 if not text:
