@@ -210,7 +210,7 @@ function Enroll({ p, samples }: { p: Person; samples: number }) {
 }
 
 function PhoneLink({ p }: { p: Person }) {
-  type Link = { url: string; qr_svg: string; host: string; addresses: string[]; firewall?: { on?: boolean; stealth?: boolean } };
+  type Link = { url: string; qr_svg: string; host: string; addresses: string[]; kinds?: Record<string, string>; firewall?: { on?: boolean; stealth?: boolean } };
   const phone = useStore((st) => st.status?.channels.find((c) => c.id === `phone:${p.id}`));
   const seen = useStore((st) => st.status?.phones_seen?.[p.id]);
   const [link, setLink] = useState<Link | null>(null);
@@ -254,10 +254,15 @@ function PhoneLink({ p }: { p: Person }) {
             </ol>
           </details>
         )}
+        {link.kinds?.[link.host] === 'vpn' && (
+          <div className="card warn small">This link uses your VPN’s address, which phones on your Wi-Fi can’t reach (they show a black
+            screen). Pick the Wi-Fi address below.</div>
+        )}
         {link.addresses.length > 1 && (
           <label className="row tight small">Phone can’t connect? Try another address of this computer:
             <select value={link.host} onChange={async (e) => { await api.put('/api/settings', { phone_host: e.target.value }); load(); }}>
-              {link.addresses.map((a) => <option key={a} value={a}>{a}{a === link.addresses[0] ? ' (Wi-Fi, usually)' : ''}</option>)}
+              {link.addresses.map((a) => <option key={a} value={a}>{a}{link.kinds?.[a] === 'wifi' ? ' (Wi-Fi / Ethernet)'
+                : link.kinds?.[a] === 'vpn' ? ' (VPN: phones usually can’t reach this)' : ''}</option>)}
             </select>
           </label>
         )}

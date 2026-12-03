@@ -216,3 +216,13 @@ def test_phone_certificate_meets_apples_rules(tmp_path):
     (tmp_path / "phone.ip").write_text("192.168.1.20")
     crt2, _ = ensure_cert(tmp_path, "192.168.1.20")
     assert x509.load_pem_x509_certificate(crt2.read_bytes()).serial_number != c.serial_number
+
+
+def test_phone_address_prefers_wifi_over_a_vpn_tunnel(monkeypatch):
+    """Real case: NordVPN on utun6 = 10.100.0.2 owned the default route, Wi-Fi en0 = 10.11.185.121."""
+    import app.phone as ph
+    monkeypatch.setattr(ph, "_iface_addresses", lambda: {"10.100.0.2": "utun6", "10.11.185.121": "en0", "127.0.0.1": "lo0"})
+    monkeypatch.setattr(ph, "_route_ip", lambda t: "10.100.0.2")
+    monkeypatch.setattr(ph.shutil if hasattr(ph, "shutil") else __import__("shutil"), "which", lambda n: None)
+    assert ph.lan_candidates()[:2] == ["10.11.185.121", "10.100.0.2"]
+    assert ph.lan_ip() == "10.11.185.121"

@@ -62,25 +62,73 @@ def _rank(ip: str) -> int:
     return 5
 
 
-def lan_candidates() -> list[str]:
-    """Every address this computer has that a phone might reach, best first."""
-    cands = [ip for ip in (_route_ip("8.8.8.8"), _route_ip("192.168.255.255"), _route_ip("10.255.255.255"),
-                           _route_ip("172.31.255.255")) if ip]
-    try:
-        cands += [i[4][0] for i in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)]
-    except Exception:
-        pass
+VPN_IFACES = ("utun", "ipsec", "ppp", "tun", "tap", "wg", "nordlynx", "tailscale", "zt", "gpd", "feth")
+
+
+def _iface_addresses() -> dict[str, str]:
+    """IPv4 address -> interface name, from `ifconfig` (macOS, most Linux)."""
+    import re
     import shutil
     import subprocess
-    if shutil.which("ipconfig"):
-        for iface in ("en0", "en1", "en2", "en3"):
+    out = {}
+    tool = shutil.which("ifconfig") or ("/sbin/ifconfig" if shutil.os.path.exists("/sbin/ifconfig") else None)
+    if not tool:
+        return out
+    try:
+        text = subprocess.run([tool], capture_output=True, text=True, timeout=3).stdout
+    except Exception:
+        return out
+    iface = ""
+    for line in text.splitlines():
+        m = re.match(r"^([A-Za-z0-9_.-]+):? ", line)
+        if m and not line.startswith(("\t", " ")):
+            iface = m.group(1).rstrip(":")
+        m = re.search(r"\binet (?:addr:)?(\d+\.\d+\.\d+\.\d+)", line)
+        if m and iface:
+            out[m.group(1)] = iface
+    return out
+
+
+def lan_candidates() -> list[str]:
+    """Every address this computer has that a phone might reach, best first: the real Wi-Fi/Ethernet
+    interface beats a VPN tunnel whatever the numbers look like (a VPN often owns the default route, and
+    home networks can use 10.x addresses just like VPNs do)."""
+    import shutil
+    import subprocess
+    ifaces = _iface_addresses()
+    physical = []
+    if shutil.which("ipconfig"):                        # macOS: en0 is usually Wi-Fi, en1.. Ethernet/Wi-Fi
+        for iface in ("en0", "en1", "en2", "en3", "en4"):
             try:
                 out = subprocess.run(["ipconfig", "getifaddr", iface], capture_output=True, text=True, timeout=2).stdout.strip()
             except Exception:
                 out = ""
             if out:
-                cands.append(out)
-    return sorted((ip for ip in dict.fromkeys(cands) if _rank(ip) < 90), key=_rank)
+                physical.append(out)
+                ifaces.setdefault(out, iface)
+    routed = [ip for ip in (_route_ip("8.8.8.8"), _route_ip("192.168.255.255"), _route_ip("10.255.255.255"),
+                            _route_ip("172.31.255.255")) if ip]
+    try:
+        routed += [i[4][0] for i in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)]
+    except Exception:
+        pass
+    cands = [ip for ip in dict.fromkeys(physical + list(ifaces) + routed) if _rank(ip) < 90]
+
+    def key(ip: str) -> tuple:
+        name = ifaces.get(ip, "")
+        vpn = name.startswith(VPN_IFACES)
+        return (vpn, ip not in physical, _rank(ip))
+    return sorted(cands, key=key)
+
+
+def address_kinds() -> dict[str, str]:
+    """ip -> 'wifi' (a real Wi-Fi/Ethernet interface), 'vpn' or 'other', for labelling the choices."""
+    ifaces = _iface_addresses()
+    out = {}
+    for ip in lan_candidates():
+        name = ifaces.get(ip, "")
+        out[ip] = "vpn" if name.startswith(VPN_IFACES) else "wifi" if name.startswith(("en", "eth", "wl")) else "other"
+    return out
 
 
 def lan_ip() -> str:
