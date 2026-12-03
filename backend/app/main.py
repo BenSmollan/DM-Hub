@@ -426,6 +426,8 @@ def create_app(db_url: str | None = None, *, phone: bool | None = None) -> FastA
             raise HTTPException(400, "Phone mics are disabled (DMC_PHONE_MIC=0)")
         from .phone import lan_candidates
         host = cp.settings().get("phone_host") or None
+        if host and host not in lan_candidates():
+            host = None            # picked on another network (e.g. before switching to a hotspot): choose afresh
         url = phone_url(tokens.issue(person_id), host)
         svg = segno.make(url, error="m").svg_inline(scale=6, dark="#000", light="#fff", border=3,
                                                      omitsize=True)   # viewBox only: scales to its box, never cropped
