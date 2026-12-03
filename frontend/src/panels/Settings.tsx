@@ -39,6 +39,7 @@ async function saveSettings(patch: Record<string, unknown>) {
 // ---------------------------------------------------------------------------------
 function Mics() {
   const mics = useMics();
+  const game = useStore((s) => s.game);
   const status = useStore((s) => s.status);
   const settings = useStore((s) => s.settings);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
@@ -59,6 +60,11 @@ function Mics() {
             <select value={m.cfg.deviceId} onChange={(e) => micRegistry.update(m.cfg.id, { deviceId: e.target.value })} onFocus={refresh}>
               <option value="">System default</option>
               {devices.map((d) => <option key={d.deviceId} value={d.deviceId}>{d.label || `Input ${d.deviceId.slice(0, 6)}`}</option>)}
+            </select>
+            <select value={m.cfg.personId ?? ''} title="A mic worn by or placed in front of one person: everything it hears is theirs"
+                    onChange={(e) => micRegistry.update(m.cfg.id, { personId: e.target.value || undefined })}>
+              <option value="">Whole table (match voices)</option>
+              {Object.values(game?.people ?? {}).map((p) => <option key={p.id} value={p.id}>Only {p.name}</option>)}
             </select>
             <LevelMeter level={m.level} threshold={settings.silence_threshold} />
             <button className={`btn ${m.state === 'on' ? 'on' : ''}`} onClick={() => (m.state === 'on' ? m.stop() : m.start().then(refresh))}>

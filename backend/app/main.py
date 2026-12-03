@@ -447,9 +447,13 @@ def create_app(db_url: str | None = None, *, phone: bool | None = None) -> FastA
             cp.hub.remove(ws)
 
     @app.websocket("/ws/audio")
-    async def ws_audio(ws: WebSocket, channel: str = "room", label: str = "Room mic"):
+    async def ws_audio(ws: WebSocket, channel: str = "room", label: str = "Room mic", person: str = ""):
         await ws.accept()
-        await handle_audio_socket(cp, ws, ChannelInfo(id=f"room:{channel}", label=label, kind="room"))
+        # a mic plugged into this computer can belong to one player (a clip-on or desk mic in front of them):
+        # then everything it hears is theirs, exactly like a phone mic, with no network involved
+        pid = person if person in cp.log.state["people"] else None
+        await handle_audio_socket(cp, ws, ChannelInfo(id=f"room:{channel}", label=label, kind="personal" if pid else "room",
+                                                      person_id=pid))
 
     # ---------------------------------------------------------------- built frontend (production mode)
     if FRONTEND_DIST.exists():

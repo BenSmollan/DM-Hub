@@ -323,7 +323,7 @@ class Copilot:
         if not r.text.strip():
             return
         import time
-        command = ch.info.kind == "room" and self.in_ptt(time.time(), max(0.0, t1 - t0))
+        command = ch.info.kind in ("room", "personal") and self.in_ptt(time.time(), max(0.0, t1 - t0))
         parts = [{"t0": t0, "t1": t1, "text": r.text.strip()}]
         if (r.words and r.speaker is None and ch.info.kind == "room" and not command and self.voice.available
                 and self.voice.profiles and t1 - t0 >= 3.0):
@@ -344,7 +344,7 @@ class Copilot:
 
     async def _resolve_speaker(self, ch: AudioChannel, epoch: int, label: int | None, t0: float, t1: float):
         """Phone channel = ground truth; then DM-taught voice labels; then enrolled voiceprints."""
-        if ch.info.kind == "phone" and ch.info.person_id:
+        if ch.info.kind in ("phone", "personal") and ch.info.person_id:
             return ch.info.person_id, "channel", 1.0, None, label, epoch
         emb = None
         if self.voice.available:

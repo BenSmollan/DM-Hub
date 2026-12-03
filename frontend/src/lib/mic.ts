@@ -1,7 +1,7 @@
 // Browser microphone capture → 16 kHz PCM16 → backend WebSocket.
 // Audio is buffered locally (up to 2 min) if the backend connection drops, then flushed.
 
-export interface MicConfig { id: string; label: string; deviceId: string }
+export interface MicConfig { id: string; label: string; deviceId: string; personId?: string }
 
 type Listener = () => void;
 const MAX_BUFFER_CHUNKS = 1200; // 1200 × 100 ms = 2 min
@@ -80,7 +80,7 @@ export class MicChannel {
 
   private connect() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    const q = new URLSearchParams({ channel: this.cfg.id, label: this.cfg.label });
+    const q = new URLSearchParams({ channel: this.cfg.id, label: this.cfg.label, ...(this.cfg.personId ? { person: this.cfg.personId } : {}) });
     const ws = new WebSocket(`${proto}://${location.host}/ws/audio?${q}`);
     ws.binaryType = 'arraybuffer';
     ws.onopen = () => { this.retry = 0; };
@@ -128,7 +128,8 @@ export const micRegistry = {
   update(id: string, patch: Partial<MicConfig>) {
     const m = mics.get(id); if (!m) return;
     const wasOn = m.state === 'on';
-    if (wasOn && patch.deviceId !== undefined && patch.deviceId !== m.cfg.deviceId) m.stop();
+    if (wasOn && ((patch.deviceId !== undefined && patch.deviceId !== m.cfg.deviceId)
+                  || (patch.personId !== undefined && patch.personId !== m.cfg.personId))) m.stop();   // reconnect with the new owner
     m.cfg = { ...m.cfg, ...patch };
     if (wasOn && m.state === 'off') m.start();
     changed();

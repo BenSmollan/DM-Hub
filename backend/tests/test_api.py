@@ -176,3 +176,22 @@ def test_phone_mic_sends_audio_over_plain_https_requests(client):
         assert ch is not None and ch.samples == 4000 and ch.info.person_id == "marcus"
         assert phone.post("/audio?t=wrong", content=chunk).status_code == 403
         assert tokens.issue("marcus") != tok and phone.post(f"/audio?t={tok}", content=chunk).status_code == 403  # old link expired
+
+
+def test_a_plugged_in_mic_can_belong_to_one_player(client):
+    """No network needed (works behind a VPN): a desk or clip-on mic assigned to Marcus is always Marcus."""
+    import asyncio
+
+    import numpy as np
+    cp = client.app_state.cp
+    with client.websocket_connect("/ws/audio?channel=micM&label=Marcus%20mic&person=marcus") as ws:
+        ws.send_bytes((np.sin(np.arange(1600) / 4) * 6000).astype(np.int16).tobytes())
+        import time
+        for _ in range(50):
+            if "room:micM" in cp.audio.channels:
+                break
+            time.sleep(0.05)
+        ch = cp.audio.channels["room:micM"]
+        assert ch.info.kind == "personal" and ch.info.person_id == "marcus"
+        pid, src, *_ = asyncio.run(cp._resolve_speaker(ch, 1, None, 0.0, 0.1))
+        assert (pid, src) == ("marcus", "channel")
